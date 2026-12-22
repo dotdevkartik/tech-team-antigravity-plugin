@@ -1,6 +1,7 @@
 # Tech Team for Google Antigravity
 
 [![Latest release](https://img.shields.io/github/v/release/dotdevkartik/tech-team-antigravity-plugin?label=release)](https://github.com/dotdevkartik/tech-team-antigravity-plugin/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/dotdevkartik/tech-team-antigravity-plugin)](LICENSE)
 
 An on-demand team of AI specialists for [Google Antigravity](https://antigravity.google).
 Ask for **Tech Team** and your chat becomes the **Lead**: it sends discovery to a Scout,
