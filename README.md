@@ -69,25 +69,33 @@ Open **Tech Team** from the conversation's side pane (**+** menu). It follows th
 
 ## Install
 
-**You need:** Google Antigravity, and [Node.js](https://nodejs.org) 20 or newer (with npm) on your `PATH`.
+You need [Google Antigravity](https://antigravity.google), [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 20 or newer. Antigravity uses Node to run the tracker; there's nothing to build.
 
-**Windows:** close Antigravity, then from the repository folder run:
+**1.** Close Antigravity.
+
+**2.** Clone this repository into Antigravity's plugins folder.
+
+Windows (PowerShell):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+git clone https://github.com/dotdevkartik/tech-team-antigravity-plugin "$env:USERPROFILE\.gemini\config\plugins\tech-team"
 ```
 
-The script builds the tracker, then links `%USERPROFILE%\.gemini\config\plugins\tech-team` to this folder. Any existing copy there is moved to `%USERPROFILE%\.gemini\plugin-backups\` first. Start Antigravity and the plugin loads.
-
-**macOS / Linux:** close Antigravity, then from the repository folder run:
+macOS / Linux:
 
 ```bash
-(cd mcp && npm ci && npm run build)
-mkdir -p ~/.gemini/config/plugins
-ln -s "$(pwd)" ~/.gemini/config/plugins/tech-team
+git clone https://github.com/dotdevkartik/tech-team-antigravity-plugin ~/.gemini/config/plugins/tech-team
 ```
 
-**Updating:** pull the latest changes, run the install script again (or `npm run build` in `mcp/`), then restart Antigravity.
+**3.** Start Antigravity. **Tech Team** now appears in your plugins, and you can try it with *"Use tech-team to …"*.
+
+**To update**, close Antigravity and run `git pull` in that folder:
+
+```powershell
+git -C "$env:USERPROFILE\.gemini\config\plugins\tech-team" pull
+```
+
+**To remove it**, turn it off in Antigravity's plugin settings, or delete the `tech-team` folder. Your preferences and lessons are kept separately (see [Memory and retros](#memory-and-retros)).
 
 ## Usage
 
@@ -121,7 +129,19 @@ On first start these are created from the templates in this repository's `memory
 | A specialist's behavior or tools | `agents/<role>.md`; its `tools:` line sets what it can do |
 | Your standing preferences | `preferences.md` in the memory folder |
 
-## Project layout
+## Development
+
+To work on the plugin, clone it anywhere, then on Windows run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+It builds the tracker and makes Antigravity's `tech-team` plugin folder a link to your clone, so your edits are live after a restart. Any existing copy is moved to `%USERPROFILE%\.gemini\plugin-backups\` first. On macOS/Linux, run `npm ci && npm run build` in `mcp/`, then symlink your clone to `~/.gemini/config/plugins/tech-team`.
+
+The built files in `mcp/dist/` are committed so the plugin works straight from a clone. After changing anything in `mcp/src/`, run `npm run build` in `mcp/` and commit `mcp/dist/` too. To check the plugin, run `agy plugin validate . --strict`.
+
+### Project layout
 
 ```text
 plugin.json            plugin manifest
@@ -133,8 +153,9 @@ memory/                templates for preferences.md and lessons.md
 mcp/src/server.ts      MCP server: tracker state, plan, handoffs, memory tools
 mcp/src/ui.ts          tracker UI logic
 mcp/src/template.html  tracker UI markup and styles
-mcp/build.mjs          builds mcp/dist/ (server.cjs and app.html; not committed)
-scripts/install.ps1    Windows build and install script
+mcp/build.mjs          builds mcp/dist/ (server.cjs and app.html)
+mcp/dist/              built tracker server and UI (committed)
+scripts/install.ps1    Windows build-and-link script for development
 ```
 
 The MCP server gives the Lead these tools: `open_dashboard`, `record_handoff`, `set_plan`, `update_task`, `log_run`, `get_memory` and `save_memory`. Two more, `app_update_plan_draft` and `app_refresh_state`, are used only by the tracker UI.
