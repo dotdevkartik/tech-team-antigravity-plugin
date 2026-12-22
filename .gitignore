@@ -1,0 +1,10 @@
+# Dependencies and build output (rebuilt by scripts/install.ps1 or `npm run build` in mcp/)
+node_modules/
+mcp/dist/
+
+# Runtime data: lives in the plugin's data folder, never in the repo
+.data/
+state.json
+state.corrupt-*.json
+*.tmp
+memory/run-log.jsonl

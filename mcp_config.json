@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "dashboard": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/dist/server.cjs",
+        "--data-dir=${PLUGIN_DATA}",
+        "--memory-dir=${PLUGIN_DATA}/memory"
+      ]
+    }
+  }
+}
