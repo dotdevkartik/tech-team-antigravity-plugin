@@ -142,7 +142,10 @@
       align-items: center;
       gap: 8px;
       min-width: 0;
+      flex: 1 1 auto;
     }
+
+    #btn-expand-ui { flex: none; white-space: nowrap; }
 
     .compact-meta {
       display: flex;
@@ -469,7 +472,7 @@
 
     .task-row-left {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 9px;
       min-width: 0;
       flex: 1 1 200px;
@@ -493,7 +496,9 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      flex: none;
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      min-width: 0;
     }
 
     .owner-tag {
@@ -906,6 +911,46 @@
       z-index: 50;
     }
     .toast.show { opacity: 1; }
+
+    .sync-notice {
+      margin: 8px 16px 0;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--warning);
+      background: var(--warning-bg);
+      border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+    }
+
+    .task-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .task-row-left > .task-enable { margin-top: 3px; flex: none; }
+    .task-row-left > .task-code { line-height: 19.5px; }
+    .task-done-when {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+    }
+    .task-done-when.is-clamped {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .task-done-when strong { font-weight: 600; color: var(--text-primary); }
+
+    .feed-row { border-radius: 6px; }
+    .feed-row:focus-visible { outline: 2px solid var(--tt-brand); outline-offset: 3px; }
+
+    .sleep-example {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-primary);
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-secondary);
+      border-radius: 6px;
+      padding: 4px 8px;
+      margin: 2px 0 0;
+    }
   </style>
 </head>
 <body>
@@ -943,7 +988,7 @@
         <span id="compact-counts" class="subtle"></span>
       </div>
     </div>
-    <button type="button" id="btn-expand-ui" class="btn btn-primary btn-sm">Open UI</button>
+    <button type="button" id="btn-expand-ui" class="btn btn-primary btn-sm">Open tracker</button>
   </div>
 
   <div id="full-shell" class="app-shell">
@@ -983,6 +1028,8 @@
         <button type="button" id="btn-collapse-ui" class="btn btn-sm hidden-el" title="Minimize to button">Minimize</button>
       </div>
     </header>
+
+    <div id="sync-notice" class="sync-notice hidden-el" role="status" aria-live="polite"></div>
 
     <div class="tablist" role="tablist" aria-label="Tech Team Views">
       <button type="button" role="tab" id="tab-plan" aria-selected="false" tabindex="-1" data-tab="plan">

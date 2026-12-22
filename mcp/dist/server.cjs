@@ -29474,7 +29474,7 @@ server.registerTool(
         from: "critic",
         to: updatedTask.owner,
         kind: "escalation",
-        label: `Escalated ${updatedTask.id} -> ${updatedTask.model}`,
+        label: `Escalated ${updatedTask.id} \u2192 ${updatedTask.model}`,
         summary: args.handoffSummary || args.note || `Critic requested changes (Round ${nextRounds}); escalated ${updatedTask.id} to ${updatedTask.model}.`,
         artifacts: args.filesTouched ?? updatedTask.filesTouched ?? [],
         model: updatedTask.model,

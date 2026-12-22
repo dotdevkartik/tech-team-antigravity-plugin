@@ -241,7 +241,8 @@ function kindMeta(kind: FlowEventKind): { label: string; stroke: string; dashed:
     case 'plan_gate':
       return { label: 'Plan Gate', stroke: 'var(--c-lead)', dashed: false };
     case 'handoff':
-      return { label: 'Handoff', stroke: 'var(--c-writer)', dashed: false };
+      // Submitted for review: its own color, so it never reads as a green "Pass".
+      return { label: 'Review', stroke: 'var(--c-architect)', dashed: false };
     case 'review_pass':
       return { label: 'PASS', stroke: 'var(--success)', dashed: false };
     case 'review_bounce':
@@ -513,6 +514,8 @@ function humanizeHopCaption(ev: FlowEvent): string {
     .replace(/\b(delivered|shared|created|updated|passed)?\s*[`"]?[\w./\\-]*ui-spec\.md[`"]?/gi, 'Handed off UI/UX spec')
     .replace(/\b(delivered|shared|created|updated|passed)?\s*[`"]?[\w./\\-]*plan\.md[`"]?/gi, 'Prepared execution plan')
     .replace(/\b[\w./\\-]+\.md\b/gi, '')
+    .replace(/\s*->\s*/g, ' → ') // match the "→" used everywhere else
+    .replace(/\bGemini\s+/g, '') // short model names, as in the rest of the UI
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -854,7 +857,8 @@ function renderSleepingCard(): string {
         <span class="sleep-zzz">zZz</span>
       </div>
       <h2 class="sleep-title">Team is sleeping here</h2>
-      <p class="sleep-sub">Ask Antigravity to use <strong>tech-team</strong> in this chat whenever you're ready to wake them up.</p>
+      <p class="sleep-sub">Ask for the team in this chat when you're ready, for example:</p>
+      <p class="sleep-example">Use tech-team to add a settings page</p>
     </div>
   `;
 }
@@ -1013,7 +1017,6 @@ function renderPlanTab() {
               ? `
                 <div class="task-detail-panel">
                   <div><strong>Owns:</strong> ${esc(t.ownership || 'Assigned scope')}</div>
-                  <div><strong>Done when:</strong> ${esc(t.acceptance || 'Verified by Critic')}</div>
                   ${t.handoffSummary ? `<div><strong>Latest update:</strong> ${esc(t.handoffSummary)}</div>` : ''}
                   ${files}
                 </div>
@@ -1030,7 +1033,12 @@ function renderPlanTab() {
                         : ''
                     }
                     <span class="task-code">${esc(t.id)}</span>
-                    <span class="task-row-title">${esc(t.title)}</span>
+                    <span class="task-text">
+                      <span class="task-row-title">${esc(t.title)}</span>
+                      <span class="task-done-when ${isOpen ? '' : 'is-clamped'}">
+                        <strong>Done when:</strong> ${esc(t.acceptance || 'Verified by Critic')}
+                      </span>
+                    </span>
                   </div>
                   <div class="task-row-right">
                     <span class="owner-tag">
@@ -1285,7 +1293,7 @@ function renderFlowTab() {
 
             return `
               <div class="feed-item ${isOpen ? 'is-open' : ''}" data-toggle-event="${esc(ev.id)}" data-step-seq="${ev.seq}">
-                <div class="feed-row">
+                <div class="feed-row" role="button" tabindex="0" aria-expanded="${isOpen}">
                   <div class="feed-left">
                     <span class="owner-dot" style="background:${km.stroke}"></span>
                     <span class="feed-route">${esc(NODES[ev.from].label)} → ${esc(NODES[ev.to].label)}</span>
@@ -1310,8 +1318,10 @@ function renderFlowTab() {
         <div class="diagram-legend">
           <span class="legend-item"><span class="legend-swatch" style="background:var(--c-engineer)"></span>Task</span>
           <span class="legend-item"><span class="legend-swatch" style="background:var(--c-scout)"></span>Context</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--c-architect)"></span>Review</span>
           <span class="legend-item"><span class="legend-swatch" style="background:var(--success)"></span>Pass</span>
           <span class="legend-item"><span class="legend-swatch" style="background:var(--c-critic)"></span>Fix</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--danger)"></span>Escalate</span>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           ${
@@ -1325,7 +1335,7 @@ function renderFlowTab() {
           </div>
           ${
             hasActiveMotion
-              ? `<button type="button" id="btn-toggle-motion" class="btn btn-ghost btn-sm">${motionPaused ? 'Play fx' : 'Still'}</button>`
+              ? `<button type="button" id="btn-toggle-motion" class="btn btn-ghost btn-sm" aria-pressed="${motionPaused}">${motionPaused ? 'Resume motion' : 'Pause motion'}</button>`
               : ''
           }
         </div>
@@ -1389,6 +1399,22 @@ function renderFlowTab() {
         if (seq > 0) replayStep = seq;
       }
       renderFlowTab();
+    });
+  });
+
+  // Keyboard: Enter/Space on an activity row toggles it, and focus stays on that row
+  // after the re-render.
+  root.querySelectorAll<HTMLElement>('.feed-row').forEach((row) => {
+    row.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      const id = row.closest<HTMLElement>('[data-toggle-event]')?.dataset.toggleEvent;
+      row.click();
+      if (id) {
+        document
+          .querySelector<HTMLElement>(`[data-toggle-event="${CSS.escape(id)}"] .feed-row`)
+          ?.focus();
+      }
     });
   });
 
@@ -1568,6 +1594,40 @@ function scheduleAutoSync() {
   }, delayMs);
 }
 
+// Sync health: after two failed refreshes in a row, say so instead of silently
+// showing stale data. Cleared by the next successful refresh or pushed result.
+let lastSyncAt = Date.now();
+let syncFailures = 0;
+
+function timeAgo(ts: number): string {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 60) return `${s}s ago`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+}
+
+function renderSyncNotice() {
+  const el = document.getElementById('sync-notice');
+  if (!el) return;
+  if (syncFailures < 2) {
+    el.classList.add('hidden-el');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = `Not getting updates. Last one ${timeAgo(lastSyncAt)}; retrying. If this continues, restart Antigravity.`;
+  el.classList.remove('hidden-el');
+}
+
+function markSync(ok: boolean) {
+  if (ok) {
+    lastSyncAt = Date.now();
+    syncFailures = 0;
+  } else {
+    syncFailures += 1;
+  }
+  renderSyncNotice();
+}
+
 async function autoSyncTick() {
   if (!canCallTools || document.hidden || syncInFlight) {
     scheduleAutoSync();
@@ -1581,10 +1641,15 @@ async function autoSyncTick() {
       name: 'app_refresh_state',
       arguments: args,
     });
-    const sc = (res as { structuredContent?: DashboardPayload })?.structuredContent;
-    if (sc) applyPayload(sc, false);
+    if ((res as { isError?: boolean })?.isError) {
+      markSync(false);
+    } else {
+      markSync(true);
+      const sc = (res as { structuredContent?: DashboardPayload })?.structuredContent;
+      if (sc) applyPayload(sc, false);
+    }
   } catch {
-    // Silent retry
+    markSync(false); // keep retrying on the normal schedule
   } finally {
     syncInFlight = false;
     scheduleAutoSync();
@@ -1596,7 +1661,10 @@ async function boot() {
 
   app.ontoolresult = (result) => {
     const sc = (result as { structuredContent?: DashboardPayload })?.structuredContent;
-    if (sc) applyPayload(sc, true);
+    if (sc) {
+      markSync(true);
+      applyPayload(sc, true);
+    }
   };
 
   app.onhostcontextchanged = (ctx) => {

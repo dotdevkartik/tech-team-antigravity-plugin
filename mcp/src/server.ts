@@ -878,7 +878,7 @@ server.registerTool(
         from: 'critic',
         to: updatedTask.owner,
         kind: 'escalation',
-        label: `Escalated ${updatedTask.id} -> ${updatedTask.model}`,
+        label: `Escalated ${updatedTask.id} → ${updatedTask.model}`,
         summary:
           args.handoffSummary ||
           args.note ||
