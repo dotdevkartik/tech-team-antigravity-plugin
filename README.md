@@ -150,13 +150,15 @@ On first start these are created from the templates in this repository's `memory
 
 ## Development
 
-To work on the plugin, clone it anywhere, then on Windows run:
+To work on the plugin, clone it anywhere. To try your changes, close Antigravity and, on Windows, run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
-It builds the tracker and makes Antigravity's `tech-team` plugin folder a link to your clone, so your edits are live after a restart. Any existing copy is moved to `%USERPROFILE%\.gemini\plugin-backups\` first. On macOS/Linux, run `npm ci && npm run build` in `mcp/`, then symlink your clone to `~/.gemini/config/plugins/tech-team`.
+It builds the tracker and copies the plugin into Antigravity's plugins folder; run it again after each change. Any `tech-team` folder it didn't create is moved to `%USERPROFILE%\.gemini\plugin-backups\` first. On macOS/Linux, run `npm ci && npm run build` in `mcp/`, then copy the plugin over, for example with `rsync -a --delete --exclude .git --exclude node_modules --exclude docs --exclude scripts ./ ~/.gemini/config/plugins/tech-team/`.
+
+Install a real folder, not a symlink or junction: the Antigravity app doesn't list linked plugin folders.
 
 The built files in `mcp/dist/` are committed so the plugin works straight from a clone. After changing anything in `mcp/src/`, run `npm run build` in `mcp/` and commit `mcp/dist/` too. To check the plugin, run `agy plugin validate . --strict`.
 
@@ -174,7 +176,7 @@ mcp/src/ui.ts          tracker UI logic
 mcp/src/template.html  tracker UI markup and styles
 mcp/build.mjs          builds mcp/dist/ (server.cjs and app.html)
 mcp/dist/              built tracker server and UI (committed)
-scripts/install.ps1    Windows build-and-link script for development
+scripts/install.ps1    Windows build-and-install script for development
 ```
 
 The MCP server gives the Lead these tools: `open_dashboard`, `record_handoff`, `set_plan`, `update_task`, `log_run`, `get_memory` and `save_memory`. Two more, `app_update_plan_draft` and `app_refresh_state`, are used only by the tracker UI.

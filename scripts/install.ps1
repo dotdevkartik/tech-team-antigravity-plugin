@@ -1,23 +1,26 @@
 <#
 .SYNOPSIS
-  Builds the Tech Team plugin and installs it into Antigravity by linking
-  %USERPROFILE%\.gemini\config\plugins\tech-team to this repository.
+  Builds the Tech Team plugin and installs a copy of it into Antigravity at
+  %USERPROFILE%\.gemini\config\plugins\tech-team.
 
 .DESCRIPTION
-  After this runs once, the installed plugin IS this repo: edits here (and edits
-  Antigravity makes, such as tech-team-retro prompt upgrades) show up in git.
-  Re-run it after changing mcp/src to rebuild mcp/dist.
+  Copies the plugin files (not .git, node_modules, docs or scripts) into
+  Antigravity's plugins folder. Re-run it after any change to update the
+  installed copy; it mirrors this repo, so removed files are removed there too.
 
-  If a real (non-linked) plugin folder is already installed, it is moved to
-  %USERPROFILE%\.gemini\plugin-backups\ first. It is not left inside plugins\,
-  because two folders declaring the same plugin name collide.
+  It installs a real folder, not a link: the Antigravity desktop app does not
+  list plugins whose folder is a symlink or junction.
 
-  Close Antigravity before running, so it doesn't hold the plugin files open.
-  Memory (preferences, lessons, run log) lives in Antigravity's plugin data
-  folder and is not touched.
+  If a plugin folder that this script didn't create is already there, it is
+  moved to %USERPROFILE%\.gemini\plugin-backups\ first. It is not left inside
+  plugins\, because two folders declaring the same plugin name collide.
+
+  Close Antigravity before running. Memory (preferences, lessons, run log) lives
+  in Antigravity's plugin data folder and is not touched.
 
 .PARAMETER SkipBuild
-  Only (re)create the link; don't run npm.
+  Only copy the files; don't run npm (mcp/dist is committed, so this is safe
+  unless you changed mcp/src).
 #>
 param(
   [switch]$SkipBuild
@@ -28,6 +31,11 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pluginsDir = Join-Path $env:USERPROFILE '.gemini\config\plugins'
 $target = Join-Path $pluginsDir 'tech-team'
+$marker = '.installed-from-repo'
+
+if (Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue) {
+  throw 'Antigravity is running. Close it completely, then run this script again.'
+}
 
 # 1. Build the MCP server and UI bundle
 if (-not $SkipBuild) {
@@ -48,23 +56,17 @@ if (-not $SkipBuild) {
   }
 }
 
-# 2. Link the installed plugin folder to this repo
+# 2. Clear the way: remove an old link, or back up a folder this script didn't create
 New-Item -ItemType Directory -Force -Path $pluginsDir | Out-Null
 
-if (Test-Path $target) {
-  $item = Get-Item $target -Force
-  $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
-  if ($isLink) {
-    $current = @($item.Target)[0]
-    if ($current -and ((Resolve-Path $current).Path -eq $repo)) {
-      Write-Host "Already linked: $target -> $repo"
-      Write-Host 'Restart Antigravity (or reload its MCP servers) to pick up the new build.'
-      return
-    }
-    Write-Host "Removing old link: $target -> $current"
-    $item.Delete()  # removes the link only, never the folder it points to
+if (Test-Path -LiteralPath $target) {
+  $item = Get-Item -LiteralPath $target -Force
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    Write-Host "Removing old link: $target"
+    # Non-recursive delete removes only the link, never the folder it points to.
+    [IO.Directory]::Delete($target, $false)
   }
-  else {
+  elseif (-not (Test-Path -LiteralPath (Join-Path $target $marker))) {
     $backupRoot = Join-Path $env:USERPROFILE '.gemini\plugin-backups'
     New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
     $backup = Join-Path $backupRoot ('tech-team-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -73,6 +75,12 @@ if (Test-Path $target) {
   }
 }
 
-New-Item -ItemType Junction -Path $target -Target $repo | Out-Null
-Write-Host "Linked: $target -> $repo"
-Write-Host 'Restart Antigravity (or reload its MCP servers) to pick up the plugin.'
+# 3. Mirror the plugin files into the plugins folder
+$excludeDirs = @('.git', 'mcp\node_modules', 'docs', 'scripts') | ForEach-Object { Join-Path $repo $_ }
+robocopy $repo $target /MIR /XD @excludeDirs /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Copying files failed (robocopy exit code $LASTEXITCODE)" }
+Set-Content -LiteralPath (Join-Path $target $marker) -Value $repo -Encoding UTF8
+
+$version = (Get-Content (Join-Path $target 'plugin.json') -Raw | ConvertFrom-Json).version
+Write-Host "Installed Tech Team $version to $target"
+Write-Host 'Start Antigravity to load it.'
