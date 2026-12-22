@@ -110,7 +110,7 @@ macOS / Linux:
 git clone https://github.com/dotdevkartik/tech-team-antigravity-plugin ~/.gemini/config/plugins/tech-team
 ```
 
-**To update,** run `git pull` in that folder (for example `git -C "$env:USERPROFILE\.gemini\config\plugins\tech-team" pull`). To stay on a specific version, add `--branch v1.2.0` to the clone command.
+**To update,** run `git pull` in that folder (for example `git -C "$env:USERPROFILE\.gemini\config\plugins\tech-team" pull`). To stay on a specific version, add `--branch v1.2.1` to the clone command.
 
 ### Remove
 

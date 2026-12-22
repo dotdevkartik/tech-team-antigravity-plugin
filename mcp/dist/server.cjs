@@ -29143,7 +29143,7 @@ function buildDashboardPayload(activeTab, conversationId, compact, runId) {
 }
 var server = new McpServer({
   name: "tech-team-dashboard",
-  version: "1.2.0"
+  version: "1.2.1"
 });
 N3(
   server,

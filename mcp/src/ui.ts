@@ -161,7 +161,7 @@ let lastFingerprint = '';
 let pollTimer: number | null = null;
 let syncInFlight = false;
 
-const app = new App({ name: 'Tech Team', version: '1.2.0' }, {});
+const app = new App({ name: 'Tech Team', version: '1.2.1' }, {});
 
 function esc(str: string | undefined | null): string {
   return String(str ?? '')
