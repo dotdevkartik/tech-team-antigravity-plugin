@@ -67,9 +67,19 @@
       }
     }
 
+    /* The host's theme (data-theme) must win over the OS preference in both
+       directions, so each block sets the full palette, not just the accents. */
     html[data-theme="dark"] {
       color-scheme: dark;
       --tt-brand: var(--tt-brand-dark);
+      --bg-primary: var(--color-background-primary, #121419);
+      --bg-secondary: var(--color-background-secondary, #181b22);
+      --bg-tertiary: var(--color-background-tertiary, #222631);
+      --text-primary: var(--color-text-primary, #f1f5f9);
+      --text-secondary: var(--color-text-secondary, #94a3b8);
+      --text-tertiary: var(--color-text-tertiary, #64748b);
+      --border-primary: var(--color-border-primary, #303746);
+      --border-secondary: var(--color-border-secondary, #232834);
       --c-user: #94a3b8;
       --c-lead: #818cf8;
       --c-scout: #22d3ee;
@@ -83,6 +93,22 @@
     html[data-theme="light"] {
       color-scheme: light;
       --tt-brand: var(--tt-brand-light);
+      --bg-primary: var(--color-background-primary, #ffffff);
+      --bg-secondary: var(--color-background-secondary, #f8fafc);
+      --bg-tertiary: var(--color-background-tertiary, #f1f5f9);
+      --text-primary: var(--color-text-primary, #0f172a);
+      --text-secondary: var(--color-text-secondary, #475569);
+      --text-tertiary: var(--color-text-tertiary, #64748b);
+      --border-primary: var(--color-border-primary, #cbd5e1);
+      --border-secondary: var(--color-border-secondary, #e2e8f0);
+      --c-user: #64748b;
+      --c-lead: #6366f1;
+      --c-scout: #0891b2;
+      --c-architect: #7c3aed;
+      --c-designer: #db2777;
+      --c-engineer: #2563eb;
+      --c-writer: #059669;
+      --c-critic: #d97706;
     }
 
     * { box-sizing: border-box; }

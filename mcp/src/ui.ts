@@ -192,6 +192,15 @@ function shortModel(model?: string): string {
   return model.replace(/^Gemini\s+/i, '');
 }
 
+// Diagram nodes have room for ~12 characters: "Helium (Medium)" -> "Helium Med".
+const NODE_SUB_MAX = 12;
+function nodeSubLabel(text: string): string {
+  const compact = text
+    .replace(/\s*\(\s*Medium\s*\)/i, ' Med')
+    .replace(/\s*\(\s*(High|Low)\s*\)/i, ' $1');
+  return compact.length > NODE_SUB_MAX ? `${compact.slice(0, NODE_SUB_MAX - 1)}…` : compact;
+}
+
 function statusMeta(status: string): { label: string; cls: string } {
   switch (status) {
     case 'idle':
@@ -768,7 +777,7 @@ function renderFlowDiagramSvg(run: RunState, visibleEvents: FlowEvent[], isRepla
             ${NODE_ICONS[id]}
           </g>
           <text x="-15" y="-3" font-size="11.5" font-weight="650" fill="var(--text-primary)">${esc(n.label)}</text>
-          <text x="-15" y="11.5" font-size="9" fill="var(--text-secondary)">${esc(subText.slice(0, 12))}</text>
+          <text x="-15" y="11.5" font-size="9" fill="var(--text-secondary)">${esc(nodeSubLabel(subText))}</text>
           ${
             countBadge
               ? `<g transform="translate(38, -16)">
