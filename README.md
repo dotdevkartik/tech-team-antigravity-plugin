@@ -41,15 +41,27 @@ Use it for software engineering, UI work, research, writing and analysis.
 
 ## The team
 
-| Member | Does | Default model | Steps up to |
+| Member | Does | Default tier | Steps up to |
 | :--- | :--- | :--- | :--- |
 | **Lead** | Coordinates the run (your main chat) | Your chat model | — |
-| **Scout** | Read-only discovery and research | Gemini Helium (Low) | Gemini Helium (Medium) for large codebases |
-| **Architect** *(optional)* | System design and work breakdown | Gemini Neon (High) | Gemini Carbon (High) for high-stakes design |
-| **Designer** *(optional)* | UI/UX flows, layout, tokens, accessibility | Gemini Neon (High) | Gemini Helium (High) for small tweaks |
-| **Engineer** | Code, scripts, data analysis, tests | Gemini Helium (High) | Gemini Neon (High) for complex work or after a Critic bounce |
-| **Writer** | Reports, docs, research memos | Gemini Helium (Medium) | Gemini Neon (High) for deep reports or after a Critic bounce |
-| **Critic** | Independent QA, tests, fact-checking | Gemini Neon (High) | Gemini Carbon (High) for security-critical audits |
+| **Scout** | Read-only discovery and research | fast | light for large codebases |
+| **Architect** *(optional)* | System design and work breakdown | strong | max for high-stakes design |
+| **Designer** *(optional)* | UI/UX flows, layout, tokens, accessibility | strong | standard for small tweaks |
+| **Engineer** | Code, scripts, data analysis, tests | standard | strong for complex work or after a Critic bounce |
+| **Writer** | Reports, docs, research memos | light | strong for deep reports or after a Critic bounce |
+| **Critic** | Independent QA, tests, fact-checking | strong | max for security-critical audits |
+
+Tiers map to models in [`models.json`](models.json), the only place model names are set. The defaults:
+
+| Tier | Model |
+| :--- | :--- |
+| fast | Gemini Helium (Low) |
+| light | Gemini Helium (Medium) |
+| standard | Gemini Helium (High) |
+| strong | Gemini Neon (High) |
+| max | Gemini Carbon (High) |
+
+To use different models, edit `models.json` and restart Antigravity; the team and the tracker's model pickers follow it.
 
 Each specialist only gets the tools its job needs. Scout, Architect and Designer only read, plus write their own brief or spec. Critic can run tests but can't edit files.
 
@@ -144,7 +156,8 @@ On first start these are created from the templates in this repository's `memory
 
 | To change | Edit |
 | :--- | :--- |
-| Default models and routing rules | `skills/tech-team/SKILL.md` (and the model names in `agents/*.md`) |
+| Which model each tier uses, and the models offered in the tracker | `models.json` |
+| Which tier each specialist uses (routing rules) | `skills/tech-team/SKILL.md` |
 | A specialist's behavior or tools | `agents/<role>.md`; its `tools:` line sets what it can do |
 | Your standing preferences | `preferences.md` in the memory folder |
 
@@ -166,6 +179,7 @@ The built files in `mcp/dist/` are committed so the plugin works straight from a
 
 ```text
 plugin.json            plugin manifest
+models.json            model tiers (the only place model names are set)
 mcp_config.json        starts the tracker's MCP server
 skills/tech-team/      the Lead's orchestration instructions
 skills/tech-team-retro/the retrospective

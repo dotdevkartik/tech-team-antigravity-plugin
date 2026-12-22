@@ -1,6 +1,6 @@
 ---
 name: writer
-description: "Research synthesis, technical documentation, reporting, and analytical writing specialist. Default model: Gemini Helium (Medium) for drafts/docs, Gemini Neon (High) for deep synthesis or post-Critic retries."
+description: "Research synthesis, technical documentation, reporting, and analytical writing specialist. Default tier: light for drafts/docs, strong for deep synthesis or post-Critic retries."
 subagent: true
 mainAgent: false
 tools: [read_file, edit_file, write_file, search_web]

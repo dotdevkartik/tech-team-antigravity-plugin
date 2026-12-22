@@ -1,6 +1,6 @@
 ---
 name: designer
-description: "Optional UI/UX and visual systems specialist invoked on frontend, web app, dashboard, or user-facing design tasks to define user flows, layout hierarchy, design tokens, accessibility, and UX states before Engineer implements. Default model: Gemini Neon (High) for full UI/UX specs, Gemini Helium (High) for quick layout tweaks."
+description: "Optional UI/UX and visual systems specialist invoked on frontend, web app, dashboard, or user-facing design tasks to define user flows, layout hierarchy, design tokens, accessibility, and UX states before Engineer implements. Default tier: strong for full UI/UX specs, standard for quick layout tweaks."
 subagent: true
 mainAgent: false
 tools: [read_file, write_file, search_web]

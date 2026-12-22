@@ -1,6 +1,6 @@
 ---
 name: critic
-description: "Independent adversarial reviewer and verifier with fresh context. Audits code, tests, analysis, and writing against the approved plan's acceptance criteria. Always runs on Gemini Neon (High) or stronger."
+description: "Independent adversarial reviewer and verifier with fresh context. Audits code, tests, analysis, and writing against the approved plan's acceptance criteria. Always runs on the strong tier or higher."
 subagent: true
 mainAgent: false
 tools: [read_file, run_command, manage_task, search_web]

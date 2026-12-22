@@ -26,19 +26,19 @@ You are facilitating a **Tech Team Retrospective** to make `tech-team` sharper, 
 Compute and analyze:
 - **Run volume & domain mix:** SWE vs. research vs. writing vs. analysis.
 - **Quality & Critic bounce rate:** Which specialist or task type triggers `CHANGES_REQUESTED` most often, and why?
-- **Model routing efficiency:** Which task types repeatedly escalate from `Gemini Helium` → `Gemini Neon (High)` (wasting a first pass), vs. which `Neon` tasks were trivial and could safely drop to `Helium`?
+- **Model routing efficiency:** Which task types repeatedly escalate to the `strong` tier (wasting a first pass), vs. which `strong` tasks were trivial and could safely drop to `standard` or `light`? Tiers and their models are listed by `get_memory` (from `models.json`).
 - **Memory hygiene:** Is `memory/lessons.md` exceeding ~50 bullets, or containing duplicates, contradictions, or overly narrow one-off notes?
 
 ### Step 3 — Present Concrete Upgrade Proposal (Mandatory Approval Gate)
 Never silently rewrite specialist prompts or routing rules. Present a crisp, numbered proposal covering:
 1. **Metrics Snapshot** (table: total runs, first-pass acceptance rate, avg Critic rounds, escalation rate).
 2. **Proposed Prompt Upgrades (`agents/*.md`):** Exact checklist items or guardrails to add/tighten (and why, backed by log evidence).
-3. **Proposed Routing Tweaks (`skills/tech-team/SKILL.md`):** Specific task types to promote/demote between `Gemini Helium`, `Gemini Neon`, and `Gemini Carbon`.
+3. **Proposed Routing Tweaks:** Task types to move between tiers (`fast`, `light`, `standard`, `strong`, `max`) in `skills/tech-team/SKILL.md`, and, only if a tier itself should use a different model, the change to `models.json`.
 4. **Memory Cleanup (`memory/lessons.md` / `preferences.md`):** Duplicates merged, stale entries pruned, or proven lessons promoted directly into `agents/*.md`.
 
 Ask the user which numbered changes they approve (e.g., *"apply all"*, *"apply 1 and 3"*, or edits).
 
 ### Step 4 — Apply Approved Upgrades & Verify
-1. Apply ONLY the approved edits to `agents/*.md` and `skills/tech-team/SKILL.md` (file edits under the plugin root), and to `lessons.md` or `preferences.md` via `save_memory` with the whole updated file (keep `lessons.md` clean and compact).
+1. Apply ONLY the approved edits to `agents/*.md`, `skills/tech-team/SKILL.md` and `models.json` (file edits under the plugin root; keep `models.json` valid JSON), and to `lessons.md` or `preferences.md` via `save_memory` with the whole updated file (keep `lessons.md` clean and compact).
 2. Refresh the dashboard memory view (`get_memory` / `open_dashboard(tab="memory")`) if the MCP server is active.
 3. Summarize the exact files updated with clickable links.

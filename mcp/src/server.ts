@@ -58,6 +58,55 @@ const stateFile = path.join(dataDir, 'state.json');
 const preferencesFile = path.join(memoryDir, 'preferences.md');
 const lessonsFile = path.join(memoryDir, 'lessons.md');
 const runLogFile = path.join(memoryDir, 'run-log.jsonl');
+const modelsFile = path.join(pluginRoot, 'models.json');
+
+// ---------------------------------------------------------------------------
+// Model tiers: models.json is the only place model names live. Tools accept a
+// tier name ("fast", "strong", …) anywhere they take a model and resolve it here.
+// ---------------------------------------------------------------------------
+interface ModelTier {
+  model: string;
+  for?: string;
+}
+interface ModelConfig {
+  tiers: Record<string, ModelTier>;
+  selectable: string[];
+}
+
+function loadModels(): ModelConfig {
+  try {
+    const raw = JSON.parse(fs.readFileSync(modelsFile, 'utf8')) as Partial<ModelConfig>;
+    const tiers: Record<string, ModelTier> = {};
+    for (const [name, tier] of Object.entries(raw.tiers ?? {})) {
+      if (tier && typeof tier.model === 'string' && tier.model.trim()) {
+        tiers[name.toLowerCase()] = { model: tier.model.trim(), for: tier.for };
+      }
+    }
+    const selectable = (Array.isArray(raw.selectable) ? raw.selectable : []).filter(
+      (m): m is string => typeof m === 'string' && m.trim() !== '',
+    );
+    // Every tier's model is always selectable, even if the list forgot it.
+    for (const t of Object.values(tiers)) if (!selectable.includes(t.model)) selectable.push(t.model);
+    return { tiers, selectable };
+  } catch {
+    return { tiers: {}, selectable: [] }; // missing or invalid file: models pass through unchanged
+  }
+}
+
+/** Turns a tier name into its model name; any other value is returned as given. */
+function resolveModel(model: string): string;
+function resolveModel(model: string | undefined): string | undefined;
+function resolveModel(model: string | undefined): string | undefined {
+  if (!model) return model;
+  return loadModels().tiers[model.trim().toLowerCase()]?.model ?? model;
+}
+
+function describeTiers(config: ModelConfig): string {
+  const lines = Object.entries(config.tiers).map(
+    ([name, t]) => `- ${name}: ${t.model}${t.for ? ` (${t.for})` : ''}`,
+  );
+  return lines.length > 0 ? lines.join('\n') : '(models.json missing or empty)';
+}
 
 export type AgentActor = 'user' | 'lead' | 'scout' | 'architect' | 'designer' | 'engineer' | 'writer' | 'critic';
 export type SpecialistRole = 'scout' | 'architect' | 'designer' | 'engineer' | 'writer' | 'critic';
@@ -470,6 +519,7 @@ function buildDashboardPayload(
     run,
     runs,
     stats,
+    models: loadModels(),
     pluginRoot,
   };
 }
@@ -573,7 +623,7 @@ const TaskInputSchema = z.object({
   id: z.string(),
   title: z.string(),
   owner: RoleEnum,
-  model: z.string(),
+  model: z.string().describe('Model name, or a tier from models.json (fast, light, standard, strong, max).'),
   complexity: z.enum(['low', 'medium', 'high', 'verification']).default('medium'),
   ownership: z.string().default(''),
   acceptance: z.string().default(''),
@@ -614,7 +664,7 @@ server.registerTool(
       label: z.string().describe('Short label shown on the diagram edge and timeline badge (2-6 words).'),
       summary: z.string().describe('Concise summary of the information, context, or verdict passed.'),
       artifacts: z.array(z.string()).default([]).describe('Files, briefs, or artifacts transferred in this hop.'),
-      model: z.string().optional().describe('Model used by the active specialist on this hop.'),
+      model: z.string().optional().describe('Model used by the active specialist on this hop. A tier name (fast, light, standard, strong, max) also works.'),
       taskId: z.string().optional(),
       wave: z.number().int().min(1).optional(),
       runStatus: z
@@ -668,7 +718,7 @@ server.registerTool(
       label: args.label,
       summary: args.summary,
       artifacts: args.artifacts ?? [],
-      model: args.model,
+      model: resolveModel(args.model),
       taskId: args.taskId,
       wave: args.wave,
       active: args.active,
@@ -746,6 +796,7 @@ server.registerTool(
         name: w.name,
         tasks: w.tasks.map((t) => ({
           ...t,
+          model: resolveModel(t.model),
           enabled: t.enabled ?? true,
           reviewRounds: t.reviewRounds ?? 0,
           escalated: t.escalated ?? false,
@@ -763,7 +814,7 @@ server.registerTool(
         label: 'Scout delivered brief.md',
         summary: args.briefSummary,
         artifacts: ['brief.md'],
-        model: 'Gemini Helium (Low)',
+        model: resolveModel('fast'),
         active: false,
       });
     }
@@ -813,7 +864,7 @@ server.registerTool(
       conversationId: z.string().optional(),
       taskId: z.string(),
       status: z.enum(['pending', 'running', 'in_review', 'done', 'blocked', 'skipped']).optional(),
-      model: z.string().optional(),
+      model: z.string().optional().describe('Model name, or a tier from models.json (fast, light, standard, strong, max).'),
       owner: RoleEnum.optional(),
       inputsPassed: z.array(z.string()).optional(),
       handoffSummary: z.string().optional(),
@@ -849,7 +900,7 @@ server.registerTool(
           prevRounds = task.reviewRounds ?? 0;
           waveNum = wave.wave;
           if (args.status !== undefined) task.status = args.status;
-          if (args.model !== undefined) task.model = args.model;
+          if (args.model !== undefined) task.model = resolveModel(args.model);
           if (args.owner !== undefined) task.owner = args.owner;
           if (args.inputsPassed !== undefined) task.inputsPassed = args.inputsPassed;
           if (args.handoffSummary !== undefined) task.handoffSummary = args.handoffSummary;
@@ -1013,7 +1064,7 @@ server.registerTool(
       title: args.title,
       domain: args.domain,
       tasksCount: args.tasksCount,
-      modelsUsed: args.modelsUsed,
+      modelsUsed: args.modelsUsed.map((m) => resolveModel(m)),
       criticRounds: args.criticRounds,
       escalations: args.escalations,
       outcome: args.outcome,
@@ -1056,7 +1107,7 @@ server.registerTool(
   {
     title: 'Get Tech Team Memory',
     description:
-      'Read persistent tech-team memory (preferences.md, lessons.md) and optionally telemetry from run-log.jsonl.',
+      'Read the model tiers (models.json), persistent tech-team memory (preferences.md, lessons.md) and optionally telemetry from run-log.jsonl.',
     inputSchema: {
       includeRunLog: z.boolean().default(false),
     },
@@ -1066,8 +1117,12 @@ server.registerTool(
     const lessons = readTextSafe(lessonsFile, '');
     const runLog = args.includeRunLog ? readRunLog() : [];
     const stats = computeStats(readRunLog());
+    const models = loadModels();
     const textParts = [
       `Memory folder: ${memoryDir}`,
+      '',
+      `=== Model tiers (models.json: ${modelsFile}) ===`,
+      describeTiers(models),
       '',
       '=== preferences.md ===',
       preferences.trim(),
@@ -1086,6 +1141,7 @@ server.registerTool(
       content: [{ type: 'text', text: textParts.join('\n') }],
       structuredContent: {
         memoryDir,
+        models,
         preferences,
         lessons,
         runLog: runLog.slice(-50).reverse(),
@@ -1170,7 +1226,7 @@ registerAppTool(
       for (const task of wave.tasks) {
         const patch = patchMap.get(task.id);
         if (!patch) continue;
-        if (patch.model !== undefined) task.model = patch.model;
+        if (patch.model !== undefined) task.model = resolveModel(patch.model);
         if (patch.enabled !== undefined) {
           task.enabled = patch.enabled;
           if (!patch.enabled && task.status === 'pending') task.status = 'skipped';

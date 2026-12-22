@@ -87,18 +87,17 @@ interface DashboardPayload {
   conversationId?: string;
   run: RunState | null;
   runs?: RunSummary[];
+  /** From the plugin's models.json: the only place model names are defined. */
+  models?: {
+    tiers: Record<string, { model: string; for?: string }>;
+    selectable: string[];
+  };
 }
 
-const MODEL_OPTIONS = [
-  'Gemini Helium (Low)',
-  'Gemini Helium (Medium)',
-  'Gemini Helium (High)',
-  'Gemini Neon (Medium)',
-  'Gemini Neon (High)',
-  'Gemini Carbon (Medium)',
-  'Gemini Carbon (High)',
-  'Gemini Hydrogen (Medium)',
-];
+/** Models offered in the plan's model pickers (from models.json via the server). */
+function modelOptions(): string[] {
+  return state.models?.selectable ?? [];
+}
 
 const NODES: Record<
   AgentActor,
@@ -106,13 +105,33 @@ const NODES: Record<
 > = {
   user: { label: 'You', sub: 'Goal & Gate', x: 76, y: 92, colorVar: 'var(--c-user)' },
   lead: { label: 'Lead', sub: 'Orchestrator', x: 76, y: 212, colorVar: 'var(--c-lead)' },
-  scout: { label: 'Scout', sub: 'Helium Low', x: 256, y: 74, colorVar: 'var(--c-scout)' },
+  scout: { label: 'Scout', sub: 'Discovery', x: 256, y: 74, colorVar: 'var(--c-scout)' },
   architect: { label: 'Architect', sub: 'Optional', x: 256, y: 162, colorVar: 'var(--c-architect)' },
   designer: { label: 'Designer', sub: 'Optional', x: 256, y: 250, colorVar: 'var(--c-designer)' },
-  engineer: { label: 'Engineer', sub: 'Helium / Neon', x: 452, y: 104, colorVar: 'var(--c-engineer)' },
-  writer: { label: 'Writer', sub: 'Helium / Neon', x: 452, y: 222, colorVar: 'var(--c-writer)' },
-  critic: { label: 'Critic', sub: 'Neon High QA', x: 622, y: 162, colorVar: 'var(--c-critic)' },
+  engineer: { label: 'Engineer', sub: 'Build', x: 452, y: 104, colorVar: 'var(--c-engineer)' },
+  writer: { label: 'Writer', sub: 'Write', x: 452, y: 222, colorVar: 'var(--c-writer)' },
+  critic: { label: 'Critic', sub: 'Review', x: 622, y: 162, colorVar: 'var(--c-critic)' },
 };
+
+// Default tier per specialist, used for node subtitles before a run assigns models.
+// Two tiers show as their model families ("A / B"); one tier shows its short model name.
+const DEFAULT_NODE_TIERS: Partial<Record<AgentActor, string[]>> = {
+  scout: ['fast'],
+  engineer: ['standard', 'strong'],
+  writer: ['light', 'strong'],
+  critic: ['strong'],
+};
+
+function defaultNodeSub(id: AgentActor): string {
+  const tierNames = DEFAULT_NODE_TIERS[id];
+  const tiers = state.models?.tiers;
+  if (!tierNames || !tiers) return NODES[id].sub;
+  const models = tierNames.map((t) => tiers[t]?.model).filter((m): m is string => Boolean(m));
+  if (models.length === 0) return NODES[id].sub;
+  if (models.length === 1) return shortModel(models[0]);
+  const families = [...new Set(models.map((m) => shortModel(m).split(/\s+/)[0]))];
+  return families.join(' / ');
+}
 
 const STAGE_LANES = [
   { label: 'INTAKE', x: 76 },
@@ -754,7 +773,7 @@ function renderFlowDiagramSvg(run: RunState, visibleEvents: FlowEvent[], isRepla
       const isCurrentSender = Boolean(currentStepEvent && currentStepEvent.from === id);
       const isCurrentReceiver = Boolean(currentStepEvent && currentStepEvent.to === id);
       const isTouched = actorTouched.has(id) || id === 'user' || id === 'lead';
-      const subText = actorModel.get(id) || n.sub;
+      const subText = actorModel.get(id) || defaultNodeSub(id);
       const countBadge = actorTaskSummary.get(id);
       const nodeOpacity = !isTouched && !isSelected ? '0.28' : '1';
       const strokeDash = !isTouched && (id === 'architect' || id === 'designer') ? 'stroke-dasharray="3 3"' : '';
@@ -987,7 +1006,8 @@ function renderPlanTab() {
         </div>
         ${w.tasks
           .map((t) => {
-            const options = MODEL_OPTIONS.includes(t.model) ? MODEL_OPTIONS : [t.model, ...MODEL_OPTIONS];
+            const known = modelOptions();
+            const options = known.includes(t.model) ? known : [t.model, ...known];
             const isOpen = expandedTaskIds.has(t.id);
             const ownerNode = NODES[t.owner];
             const st = statusMeta(t.status);

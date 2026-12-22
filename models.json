@@ -1,0 +1,35 @@
+{
+  "description": "The only place Tech Team names models. Skills, agents and the tracker refer to tiers; change a tier's model here and everything follows (restart Antigravity to apply).",
+  "tiers": {
+    "fast": {
+      "model": "Gemini Helium (Low)",
+      "for": "Quick read-only discovery"
+    },
+    "light": {
+      "model": "Gemini Helium (Medium)",
+      "for": "Larger scans and routine writing"
+    },
+    "standard": {
+      "model": "Gemini Helium (High)",
+      "for": "Routine code and small design tweaks"
+    },
+    "strong": {
+      "model": "Gemini Neon (High)",
+      "for": "Design, hard problems, Critic review and retries"
+    },
+    "max": {
+      "model": "Gemini Carbon (High)",
+      "for": "High-stakes architecture and audits"
+    }
+  },
+  "selectable": [
+    "Gemini Helium (Low)",
+    "Gemini Helium (Medium)",
+    "Gemini Helium (High)",
+    "Gemini Neon (Medium)",
+    "Gemini Neon (High)",
+    "Gemini Carbon (Medium)",
+    "Gemini Carbon (High)",
+    "Gemini Hydrogen (Medium)"
+  ]
+}

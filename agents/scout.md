@@ -1,6 +1,6 @@
 ---
 name: scout
-description: "Fast, read-only researcher and codebase explorer that gathers facts, files, docs, and web sources and distills them into a compact brief. Default model: Gemini Helium (Low)."
+description: "Fast, read-only researcher and codebase explorer that gathers facts, files, docs, and web sources and distills them into a compact brief. Default tier: fast."
 subagent: true
 mainAgent: false
 tools: [read_file, write_file, search_web]

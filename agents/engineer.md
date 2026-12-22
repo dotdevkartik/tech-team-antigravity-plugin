@@ -1,6 +1,6 @@
 ---
 name: engineer
-description: "Software engineering and quantitative analysis specialist for code implementation, scripts, debugging, data analysis, and automated testing. Default model: Gemini Helium (High) for routine tasks, Gemini Neon (High) for complex work or post-Critic retries."
+description: "Software engineering and quantitative analysis specialist for code implementation, scripts, debugging, data analysis, and automated testing. Default tier: standard for routine tasks, strong for complex work or post-Critic retries."
 subagent: true
 mainAgent: false
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]

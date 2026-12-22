@@ -28869,6 +28869,35 @@ var stateFile = import_node_path.default.join(dataDir, "state.json");
 var preferencesFile = import_node_path.default.join(memoryDir, "preferences.md");
 var lessonsFile = import_node_path.default.join(memoryDir, "lessons.md");
 var runLogFile = import_node_path.default.join(memoryDir, "run-log.jsonl");
+var modelsFile = import_node_path.default.join(pluginRoot, "models.json");
+function loadModels() {
+  try {
+    const raw = JSON.parse(import_node_fs.default.readFileSync(modelsFile, "utf8"));
+    const tiers = {};
+    for (const [name, tier] of Object.entries(raw.tiers ?? {})) {
+      if (tier && typeof tier.model === "string" && tier.model.trim()) {
+        tiers[name.toLowerCase()] = { model: tier.model.trim(), for: tier.for };
+      }
+    }
+    const selectable = (Array.isArray(raw.selectable) ? raw.selectable : []).filter(
+      (m2) => typeof m2 === "string" && m2.trim() !== ""
+    );
+    for (const t of Object.values(tiers)) if (!selectable.includes(t.model)) selectable.push(t.model);
+    return { tiers, selectable };
+  } catch {
+    return { tiers: {}, selectable: [] };
+  }
+}
+function resolveModel(model) {
+  if (!model) return model;
+  return loadModels().tiers[model.trim().toLowerCase()]?.model ?? model;
+}
+function describeTiers(config2) {
+  const lines = Object.entries(config2.tiers).map(
+    ([name, t]) => `- ${name}: ${t.model}${t.for ? ` (${t.for})` : ""}`
+  );
+  return lines.length > 0 ? lines.join("\n") : "(models.json missing or empty)";
+}
 function readTextSafe(filePath, fallback = "") {
   try {
     return import_node_fs.default.readFileSync(filePath, "utf8");
@@ -29138,6 +29167,7 @@ function buildDashboardPayload(activeTab, conversationId, compact, runId) {
     run,
     runs,
     stats,
+    models: loadModels(),
     pluginRoot
   };
 }
@@ -29222,7 +29252,7 @@ var TaskInputSchema = external_exports.object({
   id: external_exports.string(),
   title: external_exports.string(),
   owner: RoleEnum,
-  model: external_exports.string(),
+  model: external_exports.string().describe("Model name, or a tier from models.json (fast, light, standard, strong, max)."),
   complexity: external_exports.enum(["low", "medium", "high", "verification"]).default("medium"),
   ownership: external_exports.string().default(""),
   acceptance: external_exports.string().default(""),
@@ -29257,7 +29287,7 @@ server.registerTool(
       label: external_exports.string().describe("Short label shown on the diagram edge and timeline badge (2-6 words)."),
       summary: external_exports.string().describe("Concise summary of the information, context, or verdict passed."),
       artifacts: external_exports.array(external_exports.string()).default([]).describe("Files, briefs, or artifacts transferred in this hop."),
-      model: external_exports.string().optional().describe("Model used by the active specialist on this hop."),
+      model: external_exports.string().optional().describe("Model used by the active specialist on this hop. A tier name (fast, light, standard, strong, max) also works."),
       taskId: external_exports.string().optional(),
       wave: external_exports.number().int().min(1).optional(),
       runStatus: external_exports.enum(["idle", "planning", "awaiting_approval", "executing", "reviewing", "completed", "blocked"]).optional(),
@@ -29297,7 +29327,7 @@ server.registerTool(
       label: args.label,
       summary: args.summary,
       artifacts: args.artifacts ?? [],
-      model: args.model,
+      model: resolveModel(args.model),
       taskId: args.taskId,
       wave: args.wave,
       active: args.active
@@ -29357,6 +29387,7 @@ server.registerTool(
         name: w2.name,
         tasks: w2.tasks.map((t) => ({
           ...t,
+          model: resolveModel(t.model),
           enabled: t.enabled ?? true,
           reviewRounds: t.reviewRounds ?? 0,
           escalated: t.escalated ?? false
@@ -29372,7 +29403,7 @@ server.registerTool(
         label: "Scout delivered brief.md",
         summary: args.briefSummary,
         artifacts: ["brief.md"],
-        model: "Gemini Helium (Low)",
+        model: resolveModel("fast"),
         active: false
       });
     }
@@ -29416,7 +29447,7 @@ server.registerTool(
       conversationId: external_exports.string().optional(),
       taskId: external_exports.string(),
       status: external_exports.enum(["pending", "running", "in_review", "done", "blocked", "skipped"]).optional(),
-      model: external_exports.string().optional(),
+      model: external_exports.string().optional().describe("Model name, or a tier from models.json (fast, light, standard, strong, max)."),
       owner: RoleEnum.optional(),
       inputsPassed: external_exports.array(external_exports.string()).optional(),
       handoffSummary: external_exports.string().optional(),
@@ -29448,7 +29479,7 @@ server.registerTool(
           prevRounds = task.reviewRounds ?? 0;
           waveNum = wave.wave;
           if (args.status !== void 0) task.status = args.status;
-          if (args.model !== void 0) task.model = args.model;
+          if (args.model !== void 0) task.model = resolveModel(args.model);
           if (args.owner !== void 0) task.owner = args.owner;
           if (args.inputsPassed !== void 0) task.inputsPassed = args.inputsPassed;
           if (args.handoffSummary !== void 0) task.handoffSummary = args.handoffSummary;
@@ -29595,7 +29626,7 @@ server.registerTool(
       title: args.title,
       domain: args.domain,
       tasksCount: args.tasksCount,
-      modelsUsed: args.modelsUsed,
+      modelsUsed: args.modelsUsed.map((m2) => resolveModel(m2)),
       criticRounds: args.criticRounds,
       escalations: args.escalations,
       outcome: args.outcome,
@@ -29633,7 +29664,7 @@ server.registerTool(
   "get_memory",
   {
     title: "Get Tech Team Memory",
-    description: "Read persistent tech-team memory (preferences.md, lessons.md) and optionally telemetry from run-log.jsonl.",
+    description: "Read the model tiers (models.json), persistent tech-team memory (preferences.md, lessons.md) and optionally telemetry from run-log.jsonl.",
     inputSchema: {
       includeRunLog: external_exports.boolean().default(false)
     }
@@ -29643,8 +29674,12 @@ server.registerTool(
     const lessons = readTextSafe(lessonsFile, "");
     const runLog = args.includeRunLog ? readRunLog() : [];
     const stats = computeStats(readRunLog());
+    const models = loadModels();
     const textParts = [
       `Memory folder: ${memoryDir}`,
+      "",
+      `=== Model tiers (models.json: ${modelsFile}) ===`,
+      describeTiers(models),
       "",
       "=== preferences.md ===",
       preferences.trim(),
@@ -29663,6 +29698,7 @@ server.registerTool(
       content: [{ type: "text", text: textParts.join("\n") }],
       structuredContent: {
         memoryDir,
+        models,
         preferences,
         lessons,
         runLog: runLog.slice(-50).reverse(),
@@ -29740,7 +29776,7 @@ K3(
       for (const task of wave.tasks) {
         const patch = patchMap.get(task.id);
         if (!patch) continue;
-        if (patch.model !== void 0) task.model = patch.model;
+        if (patch.model !== void 0) task.model = resolveModel(patch.model);
         if (patch.enabled !== void 0) {
           task.enabled = patch.enabled;
           if (!patch.enabled && task.status === "pending") task.status = "skipped";
