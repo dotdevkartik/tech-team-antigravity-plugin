@@ -1,6 +1,6 @@
 {
   "name": "tech-team-mcp",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "private": true,
   "license": "MIT",
   "description": "Local MCP App server and interactive dashboard UI for the tech-team Antigravity plugin.",

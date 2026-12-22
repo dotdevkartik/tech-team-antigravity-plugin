@@ -1,7 +1,7 @@
 {
   "name": "tech-team",
   "displayName": "Tech Team",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "author": "Kartik Sagar",
   "repository": "https://github.com/dotdevkartik/tech-team-antigravity-plugin",
   "description": "On-demand specialist team (Scout, Architect, Designer, Engineer, Writer, Critic) with a plan approval gate, model tiering, continuous retro learning, and a live current-chat information-flow UI.",
