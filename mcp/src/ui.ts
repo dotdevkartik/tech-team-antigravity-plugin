@@ -192,14 +192,17 @@ function shortModel(model?: string): string {
   return model.replace(/^Gemini\s+/i, '');
 }
 
-// Diagram nodes have room for ~12 characters: "Helium (Medium)" -> "Helium Med".
-const NODE_SUB_MAX = 12;
+// Diagram nodes have room for ~14 characters. Keep the same "Name (Tier)" style as
+// the plan's model picker, shortening only "(Medium)" -> "(Med)" to fit.
+const NODE_SUB_MAX = 14;
 function nodeSubLabel(text: string): string {
-  const compact = text
-    .replace(/\s*\(\s*Medium\s*\)/i, ' Med')
-    .replace(/\s*\(\s*(High|Low)\s*\)/i, ' $1');
+  const compact = text.replace(/\(\s*Medium\s*\)/i, '(Med)');
   return compact.length > NODE_SUB_MAX ? `${compact.slice(0, NODE_SUB_MAX - 1)}…` : compact;
 }
+
+// Diagram canvas (SVG user units). Below CSS min-width the stage scrolls sideways.
+const DIAGRAM_W = 700;
+const DIAGRAM_H = 296;
 
 function statusMeta(status: string): { label: string; cls: string } {
   switch (status) {
@@ -646,14 +649,14 @@ function renderFlowDiagramSvg(run: RunState, visibleEvents: FlowEvent[], isRepla
   // Subtle dot-grid canvas + quiet stage column headers
   const stageHeadersHtml = `
     <g aria-hidden="true">
-      <rect x="0" y="0" width="700" height="344" fill="url(#tt-dot-grid)" opacity="0.55"/>
+      <rect x="0" y="0" width="${DIAGRAM_W}" height="${DIAGRAM_H}" fill="url(#tt-dot-grid)" opacity="0.55"/>
       ${STAGE_LANES.map(
         (lane) =>
           `<text x="${lane.x}" y="22" text-anchor="middle" font-size="9" font-weight="700" letter-spacing="0.09em" fill="var(--text-tertiary)" opacity="0.7">${lane.label}</text>`,
       ).join('')}
-      <line x1="166" y1="34" x2="166" y2="300" stroke="var(--border-secondary)" stroke-width="1" stroke-dasharray="2 6" opacity="0.45"/>
-      <line x1="354" y1="34" x2="354" y2="300" stroke="var(--border-secondary)" stroke-width="1" stroke-dasharray="2 6" opacity="0.45"/>
-      <line x1="538" y1="34" x2="538" y2="300" stroke="var(--border-secondary)" stroke-width="1" stroke-dasharray="2 6" opacity="0.45"/>
+      <line x1="166" y1="34" x2="166" y2="${DIAGRAM_H - 10}" stroke="var(--border-secondary)" stroke-width="1" stroke-dasharray="2 6" opacity="0.45"/>
+      <line x1="354" y1="34" x2="354" y2="${DIAGRAM_H - 10}" stroke="var(--border-secondary)" stroke-width="1" stroke-dasharray="2 6" opacity="0.45"/>
+      <line x1="538" y1="34" x2="538" y2="${DIAGRAM_H - 10}" stroke="var(--border-secondary)" stroke-width="1" stroke-dasharray="2 6" opacity="0.45"/>
     </g>
   `;
 
@@ -765,22 +768,22 @@ function renderFlowDiagramSvg(run: RunState, visibleEvents: FlowEvent[], isRepla
            aria-label="Filter activity by ${n.label}" transform="translate(${n.x}, ${n.y})" opacity="${nodeOpacity}">
           ${
             isActive || (isReplaying && isCurrentReceiver)
-              ? `<rect class="node-halo" x="-56" y="-27" width="112" height="54" rx="15" fill="none" stroke="${n.colorVar}" stroke-width="2.8"/>`
+              ? `<rect class="node-halo" x="-60" y="-27" width="120" height="54" rx="15" fill="none" stroke="${n.colorVar}" stroke-width="2.8"/>`
               : ''
           }
-          <rect class="node-box" x="-51" y="-22" width="102" height="44" rx="11"
+          <rect class="node-box" x="-55" y="-22" width="110" height="44" rx="11"
             fill="var(--bg-secondary)"
             stroke="${highlightStroke}"
             stroke-width="${isSelected || isCurrentReceiver ? 2.2 : isActive || isCurrentSender ? 1.8 : 1.15}" ${strokeDash} />
-          <g transform="translate(-33, 0)" color="${n.colorVar}">
+          <g transform="translate(-37, 0)" color="${n.colorVar}">
             <circle r="11.5" fill="${n.colorVar}" opacity="0.14"/>
             ${NODE_ICONS[id]}
           </g>
-          <text x="-15" y="-3" font-size="11.5" font-weight="650" fill="var(--text-primary)">${esc(n.label)}</text>
-          <text x="-15" y="11.5" font-size="9" fill="var(--text-secondary)">${esc(nodeSubLabel(subText))}</text>
+          <text x="-19" y="-3" font-size="11.5" font-weight="650" fill="var(--text-primary)">${esc(n.label)}</text>
+          <text x="-19" y="11.5" font-size="9" fill="var(--text-secondary)">${esc(nodeSubLabel(subText))}</text>
           ${
             countBadge
-              ? `<g transform="translate(38, -16)">
+              ? `<g transform="translate(46, -22)" aria-label="${esc(countBadge)} tasks done">
                    <rect x="-14" y="-7" width="28" height="14" rx="7" fill="${n.colorVar}"/>
                    <text x="0" y="2.8" text-anchor="middle" font-size="8.5" font-weight="700" fill="#ffffff">${esc(countBadge)}</text>
                  </g>`
@@ -792,7 +795,8 @@ function renderFlowDiagramSvg(run: RunState, visibleEvents: FlowEvent[], isRepla
     .join('');
 
   return `
-    <svg class="flow-svg" viewBox="0 0 700 344" role="img" aria-label="Live information flow between Tech Team agents">
+    <svg class="flow-svg" viewBox="0 0 ${DIAGRAM_W} ${DIAGRAM_H}" role="img" aria-label="Live information flow between Tech Team agents"
+      data-focus-actor="${currentStepEvent ? currentStepEvent.to : ''}">
       <defs>
         <pattern id="tt-dot-grid" width="18" height="18" patternUnits="userSpaceOnUse">
           <circle cx="2" cy="2" r="0.9" fill="var(--border-primary)" opacity="0.45"/>
@@ -889,7 +893,10 @@ function renderHeader() {
   } else {
     switcher?.classList.add('hidden-el');
     titleEl?.classList.remove('hidden-el');
-    if (titleEl) titleEl.textContent = run ? run.title : 'Tech Team';
+    if (titleEl) {
+      titleEl.textContent = run ? run.title : 'Tech Team';
+      titleEl.title = run ? run.title : ''; // full title on hover when it's cut off
+    }
   }
   if (pill) {
     pill.textContent = meta.label;
@@ -1138,6 +1145,25 @@ function renderPlanTab() {
   });
 }
 
+// In a narrow pane the diagram scrolls sideways. Keep the user's scroll position
+// across re-renders, but bring the active specialist into view when it changes.
+let lastDiagramFocus = '';
+function keepDiagramInView(root: HTMLElement, prevScroll: number) {
+  const stage = root.querySelector<HTMLElement>('.diagram-stage');
+  const svg = stage?.querySelector<SVGSVGElement>('.flow-svg');
+  if (!stage || !svg) return;
+  const focus = (svg.dataset.focusActor ?? '') as AgentActor | '';
+  const focusChanged = focus !== lastDiagramFocus;
+  lastDiagramFocus = focus;
+  if (stage.scrollWidth <= stage.clientWidth) return;
+  if (!focusChanged || !focus || !NODES[focus]) {
+    stage.scrollLeft = prevScroll;
+    return;
+  }
+  const scale = svg.getBoundingClientRect().width / DIAGRAM_W;
+  stage.scrollLeft = Math.max(0, NODES[focus].x * scale - stage.clientWidth / 2);
+}
+
 function renderFlowTab() {
   const root = document.getElementById('content-flow');
   if (!root) return;
@@ -1274,6 +1300,8 @@ function renderFlowTab() {
           .join('')
       : `<div style="padding:14px;" class="muted">No activity for this filter yet.</div>`;
 
+  const prevStageScroll = root.querySelector<HTMLElement>('.diagram-stage')?.scrollLeft ?? 0;
+
   root.innerHTML = `
     ${progressHtml}
 
@@ -1318,6 +1346,8 @@ function renderFlowTab() {
       <div class="feed-list">${feedRows}</div>
     </section>
   `;
+
+  keepDiagramInView(root, prevStageScroll);
 
   root.querySelectorAll<SVGGElement>('.svg-node').forEach((node) => {
     const activate = () => {

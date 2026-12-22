@@ -220,14 +220,6 @@
       flex: none;
     }
 
-    .live-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--success);
-      flex: none;
-    }
-
     /* Clean 2-Tab Bar */
     .tablist {
       display: flex;
@@ -603,10 +595,14 @@
       border: 1px solid var(--border-secondary);
       border-radius: 10px;
       padding: 6px;
-      overflow: hidden;
+      overflow-x: auto;
+      overflow-y: hidden;
+      overscroll-behavior-x: contain;
+      scrollbar-width: thin;
     }
 
-    .flow-svg { display: block; width: 100%; height: auto; user-select: none; }
+    /* Below ~540px the diagram keeps a readable size and the stage scrolls sideways. */
+    .flow-svg { display: block; width: 100%; min-width: 540px; height: auto; user-select: none; }
     .svg-node { cursor: pointer; }
     .svg-node:focus-visible rect.node-box { stroke: var(--tt-brand); stroke-width: 2.5; }
     .svg-edge-hit { cursor: pointer; transition: opacity 0.18s ease; }
@@ -682,15 +678,18 @@
 
     .replay-bar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 7px;
       padding-top: 7px;
       border-top: 1px solid var(--border-secondary);
     }
 
+    .replay-bar .icon-btn { white-space: nowrap; flex: none; }
+
     .replay-scrubber {
       flex: 1;
-      min-width: 80px;
+      min-width: 60px;
       height: 4px;
       cursor: pointer;
       accent-color: var(--tt-brand);
@@ -980,7 +979,6 @@
         <select id="run-switcher" class="run-switcher hidden-el" aria-label="Switch Tech Team run in this chat"></select>
       </div>
       <div class="topbar-right">
-        <span class="live-dot" title="Auto-syncing with this chat" aria-hidden="true"></span>
         <span id="run-status-pill" class="pill pill-neutral">Sleeping</span>
         <button type="button" id="btn-collapse-ui" class="btn btn-sm hidden-el" title="Minimize to button">Minimize</button>
       </div>
