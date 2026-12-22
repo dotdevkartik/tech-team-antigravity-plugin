@@ -69,11 +69,31 @@ Open **Tech Team** from the conversation's side pane (**+** menu). It follows th
 
 ## Install
 
-You need [Google Antigravity](https://antigravity.google), [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 20 or newer. Antigravity uses Node to run the tracker; there's nothing to build.
+You need [Google Antigravity](https://antigravity.google) and [Node.js](https://nodejs.org) 20 or newer. Antigravity uses Node to run the tracker; there's nothing to build.
 
-**1.** Close Antigravity.
+Close Antigravity first, install with **one** of the options below, then start Antigravity again. **Tech Team** appears in your plugins; try it with *"Use tech-team to …"*.
 
-**2.** Clone this repository into Antigravity's plugins folder.
+### Option 1: Download the latest release (no Git needed)
+
+Windows (PowerShell):
+
+```powershell
+Invoke-WebRequest https://github.com/dotdevkartik/tech-team-antigravity-plugin/releases/latest/download/tech-team.zip -OutFile "$env:TEMP\tech-team.zip"
+Expand-Archive "$env:TEMP\tech-team.zip" "$env:USERPROFILE\.gemini\config\plugins" -Force
+```
+
+macOS / Linux:
+
+```bash
+curl -fL -o /tmp/tech-team.zip https://github.com/dotdevkartik/tech-team-antigravity-plugin/releases/latest/download/tech-team.zip
+mkdir -p ~/.gemini/config/plugins && unzip -o /tmp/tech-team.zip -d ~/.gemini/config/plugins
+```
+
+Prefer clicking? Download **tech-team.zip** from the [latest release](https://github.com/dotdevkartik/tech-team-antigravity-plugin/releases/latest) and extract it into your plugins folder (`%USERPROFILE%\.gemini\config\plugins` on Windows, `~/.gemini/config/plugins` on macOS/Linux), so you end up with a `plugins/tech-team/` folder.
+
+**To update,** run the same commands again.
+
+### Option 2: Clone with Git (easy updates)
 
 Windows (PowerShell):
 
@@ -87,15 +107,11 @@ macOS / Linux:
 git clone https://github.com/dotdevkartik/tech-team-antigravity-plugin ~/.gemini/config/plugins/tech-team
 ```
 
-**3.** Start Antigravity. **Tech Team** now appears in your plugins, and you can try it with *"Use tech-team to …"*.
+**To update,** run `git pull` in that folder (for example `git -C "$env:USERPROFILE\.gemini\config\plugins\tech-team" pull`). To stay on a specific version, add `--branch v1.2.0` to the clone command.
 
-**To update**, close Antigravity and run `git pull` in that folder:
+### Remove
 
-```powershell
-git -C "$env:USERPROFILE\.gemini\config\plugins\tech-team" pull
-```
-
-**To remove it**, turn it off in Antigravity's plugin settings, or delete the `tech-team` folder. Your preferences and lessons are kept separately (see [Memory and retros](#memory-and-retros)).
+Turn it off in Antigravity's plugin settings, or delete the `tech-team` folder. Your preferences and lessons are kept separately (see [Memory and retros](#memory-and-retros)).
 
 ## Usage
 
