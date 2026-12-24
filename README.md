@@ -20,24 +20,25 @@ Use it for software engineering, UI work, research, writing and analysis.
 
 ## Features
 
-- **Six specialists:** Scout, Architect, Designer, Engineer, Writer and Critic. Architect and Designer join only when a task needs them.
+- **A team sized to the job:** a small job gets one builder and a Critic. Scout, Architect, Designer and parallel builders join only when the work needs them.
 - **You approve the plan first:** nothing is built until you approve, in chat or with one click in the tracker.
 - **Parallel waves:** independent tasks run at the same time, each with its own files, so workers never edit the same file.
 - **Critic review:** every deliverable is checked against the plan's acceptance criteria. Fixes go back to the same specialist, at most two rounds, then it asks you.
 - **Model tiering:** fast models for routine work, stronger ones for design, hard problems and review. You can change any task's model before approving.
 - **Live tracker:** a side pane that follows the current chat, with a plan board and a live flow diagram you can replay. Pause, resume or cancel a run from it at any time.
+- **Token use you can see:** each finished run shows how many tokens it used and which specialists used them, when Antigravity's transcripts are available.
 - **Learns over time:** the team keeps your preferences and lessons from past runs, and a retro skill suggests improvements for you to approve.
 
 ## How a run works
 
 | Stage | What happens |
 | :--- | :--- |
-| 0. Kickoff | The Lead loads your preferences and lessons and opens the tracker for this chat. |
-| 1. Discover | Scout reads the code, docs or web sources and writes a short brief. |
-| 2. Plan | The Lead (or Architect, for complex tasks) drafts waves with owners, models and acceptance criteria. Designer adds a UI spec for frontend work. **The run stops here until you approve.** |
+| 0. Kickoff | The Lead loads your preferences and lessons and decides how big a team the job needs. |
+| 1. Discover | If there's something to explore, Scout reads the code, docs or web sources and writes a short brief. |
+| 2. Plan | The Lead (or Architect, for complex tasks) drafts waves with owners, models and acceptance criteria. For larger UI work, Designer adds a UI spec. **The run stops here until you approve.** |
 | 3. Build | Each wave runs in parallel: Engineer for code, tests and analysis; Writer for reports and docs. |
 | 4. Verify | Critic reviews each deliverable with fresh context and runs tests and checks. |
-| 5. Deliver | The Lead sums up with links to every changed file, logs the run, and may suggest a lesson to keep. |
+| 5. Deliver | The Lead sums up with links to every changed file, logs the run with its token use, and may suggest a lesson to keep. |
 
 ## The team
 
@@ -47,8 +48,8 @@ Use it for software engineering, UI work, research, writing and analysis.
 | **Scout** | Read-only discovery and research | fast | light for large codebases |
 | **Architect** *(optional)* | System design and work breakdown | strong | max for high-stakes design |
 | **Designer** *(optional)* | UI/UX flows, layout, tokens, accessibility | strong | standard for small tweaks |
-| **Engineer** | Code, scripts, data analysis, tests | standard | strong for complex work or after a Critic bounce |
-| **Writer** | Reports, docs, research memos | light | strong for deep reports or after a Critic bounce |
+| **Engineer** | Code, scripts, data analysis, tests | standard | strong for complex work, rework or a second Critic bounce |
+| **Writer** | Reports, docs, research memos | light | strong for deep reports, rework or a second Critic bounce |
 | **Critic** | Independent QA, tests, fact-checking | strong | max for security-critical audits |
 
 Tiers map to models in [`models.json`](models.json), the only place model names are set. The defaults:
@@ -148,7 +149,9 @@ The team keeps three files in Antigravity's plugin data folder (`~/.gemini/antig
 | :--- | :--- |
 | `preferences.md` | How you like work done: output style, coding standards, cost limits. Edit it yourself or ask the Lead. |
 | `lessons.md` | Lessons from past runs. The Lead suggests at most two after a run and saves them only if you agree. |
-| `run-log.jsonl` | One line per run: tasks, models used, Critic rounds, escalations and the outcome. |
+| `run-log.jsonl` | One line per run: tasks, models used, Critic rounds, escalations, token use and the outcome. |
+
+Token use is read from Antigravity's own transcripts on your computer: only the counts are stored, and nothing is sent anywhere. That format isn't documented, so if it changes, runs are logged without it.
 
 On first start these are created from the templates in this repository's `memory/` folder.
 

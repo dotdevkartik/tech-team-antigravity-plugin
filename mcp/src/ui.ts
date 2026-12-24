@@ -39,7 +39,6 @@ interface TaskItem {
   title: string;
   owner: SpecialistRole;
   model: string;
-  complexity: 'low' | 'medium' | 'high' | 'verification';
   ownership: string;
   acceptance: string;
   status: 'pending' | 'running' | 'in_review' | 'done' | 'blocked' | 'skipped';

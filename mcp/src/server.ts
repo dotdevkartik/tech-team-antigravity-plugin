@@ -142,7 +142,6 @@ export interface TaskItem {
   title: string;
   owner: SpecialistRole;
   model: string;
-  complexity: 'low' | 'medium' | 'high' | 'verification';
   ownership: string;
   acceptance: string;
   status: 'pending' | 'running' | 'in_review' | 'done' | 'blocked' | 'skipped';
@@ -189,7 +188,7 @@ function controlNotice(run: RunState | null | undefined): string {
     return '⏸ RUN PAUSED BY THE USER. Start nothing new (new running tasks are refused). Let specialists already working finish, record their results, tell the user what is waiting, then wait until they resume.\n\n';
   }
   if (run.status === 'cancelled') {
-    return '⛔ RUN CANCELLED BY THE USER. Stop all work: launch nothing, stop running specialists if you can, record what finished, give the user a short summary, then call log_run with outcome "blocked".\n\n';
+    return '⛔ RUN CANCELLED BY THE USER. Stop all work: launch nothing, stop running specialists if you can, record what finished, give the user a short summary, then call log_run.\n\n';
   }
   return '';
 }
@@ -223,6 +222,7 @@ function approveRun(run: RunState, note?: string): string | null {
   }
   run.approvedAt = new Date().toISOString();
   run.status = 'executing';
+  writePlanFile(run); // the user may have switched tasks off or changed models
   appendFlow(run, {
     from: 'user',
     to: 'lead',
@@ -270,6 +270,10 @@ export interface RunState {
   pausedFrom?: RunStatus;
   /** When the user approved the current plan; null while it's waiting for approval. */
   approvedAt?: string | null;
+  /** Folder for this run's files; the tracker keeps plan.md there. */
+  runDir?: string;
+  /** Constraints and decisions for specialists, written to plan.md. */
+  notes?: string;
   updatedAt: string;
   userNote?: string;
   waves: WaveItem[];
@@ -291,8 +295,22 @@ export interface RunLogEntry {
   modelsUsed: string[];
   criticRounds: number;
   escalations: number;
-  outcome: 'accepted' | 'revised' | 'blocked';
+  outcome: 'accepted' | 'revised' | 'blocked' | 'cancelled';
   lessonsNoted?: string[];
+  /** Real token use, when Antigravity's transcripts could be read. */
+  tokens?: TokenUsage;
+}
+
+export interface TokenCount {
+  turns: number;
+  /** Input tokens that were not served from the cache. */
+  input: number;
+  cached: number;
+  output: number;
+}
+
+export interface TokenUsage extends TokenCount {
+  byRole: Record<string, TokenCount>;
 }
 
 function readTextSafe(filePath: string, fallback = ''): string {
@@ -317,6 +335,8 @@ function normalizeRun(raw: Partial<RunState>, fallbackConvId: string): RunState 
     status: raw.status || 'idle',
     pausedFrom: raw.pausedFrom,
     approvedAt: raw.approvedAt === undefined ? legacyApprovedAt : raw.approvedAt,
+    runDir: raw.runDir,
+    notes: raw.notes,
     updatedAt: raw.updatedAt || new Date().toISOString(),
     userNote: raw.userNote,
     waves: Array.isArray(raw.waves) ? raw.waves : [],
@@ -542,6 +562,8 @@ const OUTCOME_ALIASES: Record<string, RunLogEntry['outcome']> = {
   revised: 'revised',
   changes_requested: 'revised',
   blocked: 'blocked',
+  cancelled: 'cancelled',
+  canceled: 'cancelled',
   fail: 'blocked',
   failed: 'blocked',
 };
@@ -605,6 +627,139 @@ function saveRunLogEntry(entry: RunLogEntry): void {
   writeFileAtomic(runLogFile, [...lines.filter((l) => !isSameRun(l)), JSON.stringify(entry)].join('\n') + '\n');
 }
 
+/**
+ * Writes the run's plan.md from the tracker's own data, so the Lead never has to
+ * write the plan a second time. Returns the path, or null if there's nowhere to write.
+ */
+function writePlanFile(run: RunState): string | null {
+  // Only into a folder named after the run, so a wrong path can't overwrite another plan.md.
+  if (!run.runDir || !path.isAbsolute(run.runDir) || path.basename(run.runDir) !== run.runId) return null;
+  const lines = [`# ${run.title}`, '', `Run: ${run.runId}`, '', '## Goal', run.goal, ''];
+  if (run.briefSummary) lines.push('## Background', run.briefSummary, '');
+  if (run.notes) lines.push('## Constraints and decisions', run.notes, '');
+  for (const w of run.waves) {
+    lines.push(`## Wave ${w.wave}: ${w.name}`, '');
+    for (const t of w.tasks) {
+      if (t.enabled === false) {
+        lines.push(`### ${t.id}: ${t.title} (switched off by the user: don't do this)`, '');
+        continue;
+      }
+      lines.push(`### ${t.id}: ${t.title}`, `- Owner: ${t.owner} (${t.model})`);
+      if (t.ownership) lines.push(`- Owns: ${t.ownership}`);
+      if (t.acceptance) lines.push(`- Done when: ${t.acceptance}`);
+      lines.push('');
+    }
+  }
+  const file = path.join(run.runDir, 'plan.md');
+  try {
+    writeFileAtomic(file, lines.join('\n'));
+    return file;
+  } catch {
+    return null; // the plan is still in the tracker
+  }
+}
+
+/** Run statistics from what the tracker recorded, so the Lead doesn't have to count (or guess). */
+function deriveRunStats(run: RunState) {
+  const tasks = run.waves.flatMap((w) => w.tasks).filter((t) => t.enabled !== false);
+  const reviewed = run.flow.some((e) => e.to === 'critic' || e.from === 'critic');
+  const fixRounds = Math.max(0, ...tasks.filter((t) => t.owner !== 'critic').map((t) => t.reviewRounds ?? 0));
+  const models = run.flow.map((e) => (e.to === 'user' || e.to === 'lead' ? undefined : e.model)).filter((m): m is string => Boolean(m));
+  return {
+    tasksCount: tasks.length,
+    criticRounds: reviewed ? 1 + fixRounds : 0,
+    escalations: run.flow.filter((e) => e.kind === 'escalation').length,
+    modelsUsed: [...new Set(models)],
+  };
+}
+
+// Antigravity keeps each conversation's transcript, with token counts per model call,
+// in <antigravity>/brain/<conversation id>/. That layout isn't documented, so this is
+// best effort: anything unexpected means "no usage", never a failed run log.
+const brainDir = parseArg('--brain-dir=') ?? path.resolve(dataDir, '..', '..', 'brain');
+
+interface TranscriptRow {
+  type?: string;
+  created_at?: string;
+  input_tokens?: number;
+  cache_read_tokens?: number;
+  output_tokens?: number;
+}
+
+function readTranscript(conversationId: string): TranscriptRow[] {
+  if (!/^[\w-]+$/.test(conversationId)) return [];
+  const file = path.join(brainDir, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+  const rows: TranscriptRow[] = [];
+  for (const line of readTextSafe(file).split('\n')) {
+    try {
+      if (line.trim()) rows.push(JSON.parse(line) as TranscriptRow);
+    } catch {
+      // The last line may still be being written
+    }
+  }
+  return rows;
+}
+
+function countTokens(rows: TranscriptRow[]): TokenCount {
+  const total: TokenCount = { turns: 0, input: 0, cached: 0, output: 0 };
+  for (const r of rows) {
+    if (r.type !== 'PLANNER_RESPONSE') continue;
+    total.turns += 1;
+    total.input += Number(r.input_tokens) || 0;
+    total.cached += Number(r.cache_read_tokens) || 0;
+    total.output += Number(r.output_tokens) || 0;
+  }
+  return total;
+}
+
+function readTokenUsage(run: RunState): TokenUsage | undefined {
+  try {
+    const time = (iso?: string) => (iso ? Date.parse(iso) : NaN);
+    const firstEvent = time(run.flow[0]?.timestamp);
+    const rows = readTranscript(run.conversationId);
+    // The run starts at the user message that led to its first event.
+    const start = Math.max(
+      ...rows.filter((r) => r.type === 'USER_INPUT' && time(r.created_at) <= firstEvent).map((r) => time(r.created_at)),
+    );
+    if (!Number.isFinite(start)) return undefined;
+    const byRole: Record<string, TokenCount> = { lead: countTokens(rows.filter((r) => time(r.created_at) >= start)) };
+    const agentsDir = path.join(brainDir, run.conversationId, '.system_generated', 'subagents');
+    for (const f of fs.existsSync(agentsDir) ? fs.readdirSync(agentsDir) : []) {
+      if (!f.endsWith('.json')) continue;
+      const agent = JSON.parse(readTextSafe(path.join(agentsDir, f), '{}')) as {
+        conversationId?: string;
+        subagentDescriptor?: { typeName?: string };
+      };
+      const agentRows = readTranscript(agent.conversationId ?? '');
+      if (agentRows.length === 0 || !(time(agentRows[0].created_at) >= start)) continue; // from an earlier run
+      const role = agent.subagentDescriptor?.typeName ?? 'other';
+      const sum = byRole[role] ?? { turns: 0, input: 0, cached: 0, output: 0 };
+      const add = countTokens(agentRows);
+      byRole[role] = {
+        turns: sum.turns + add.turns,
+        input: sum.input + add.input,
+        cached: sum.cached + add.cached,
+        output: sum.output + add.output,
+      };
+    }
+    const all = Object.values(byRole);
+    const total = (key: keyof TokenCount) => all.reduce((n, c) => n + c[key], 0);
+    if (total('input') + total('cached') === 0) return undefined;
+    return { turns: total('turns'), input: total('input'), cached: total('cached'), output: total('output'), byRole };
+  } catch {
+    return undefined;
+  }
+}
+
+function describeTokens(u: TokenUsage): string {
+  const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}K`);
+  const all = (c: TokenCount) => c.input + c.cached;
+  const shares = Object.entries(u.byRole)
+    .sort((a, b) => all(b[1]) - all(a[1]))
+    .map(([role, c]) => `${role} ${Math.round((100 * all(c)) / all(u))}%`);
+  return `${short(all(u))} tokens in (${Math.round((100 * u.cached) / all(u))}% cached), ${short(u.output)} out: ${shares.join(', ')}`;
+}
+
 const MAX_MEMORY_BACKUPS = 10;
 
 /** Copies a memory file to memory/backups/ before it's replaced, keeping the newest few. */
@@ -623,10 +778,11 @@ function backupMemoryFile(file: string): void {
 
 function computeStats(entries: RunLogEntry[]) {
   const totalRuns = entries.length;
+  const finished = entries.filter((e) => e.outcome !== 'cancelled'); // cancelled runs say nothing about quality
   const acceptedFirstPass = entries.filter(
     (e) => e.outcome === 'accepted' && (e.criticRounds ?? 0) <= 1,
   ).length;
-  const totalCriticRounds = entries.reduce((sum, e) => sum + (e.criticRounds ?? 0), 0);
+  const totalCriticRounds = finished.reduce((sum, e) => sum + (e.criticRounds ?? 0), 0);
   const totalEscalations = entries.reduce((sum, e) => sum + (e.escalations ?? 0), 0);
   const domainCounts: Record<string, number> = {};
   for (const e of entries) {
@@ -635,8 +791,8 @@ function computeStats(entries: RunLogEntry[]) {
   }
   return {
     totalRuns,
-    firstPassRate: totalRuns > 0 ? Math.round((acceptedFirstPass / totalRuns) * 100) : 0,
-    avgCriticRounds: totalRuns > 0 ? Number((totalCriticRounds / totalRuns).toFixed(2)) : 0,
+    firstPassRate: finished.length > 0 ? Math.round((acceptedFirstPass / finished.length) * 100) : 0,
+    avgCriticRounds: finished.length > 0 ? Number((totalCriticRounds / finished.length).toFixed(2)) : 0,
     totalEscalations,
     domainCounts,
   };
@@ -784,19 +940,9 @@ const TaskInputSchema = z.object({
   title: z.string(),
   owner: RoleEnum,
   model: z.string().describe('Model name, or a tier from models.json (fast, light, standard, strong, max).'),
-  complexity: z.enum(['low', 'medium', 'high', 'verification']).default('medium'),
-  ownership: z.string().default(''),
-  acceptance: z.string().default(''),
-  status: z
-    .enum(['pending', 'running', 'in_review', 'done', 'blocked', 'skipped'])
-    .default('pending'),
-  enabled: z.boolean().default(true),
-  inputsPassed: z.array(z.string()).optional(),
-  handoffSummary: z.string().optional(),
-  filesTouched: z.array(z.string()).optional(),
-  reviewRounds: z.number().int().min(0).optional(),
-  escalated: z.boolean().optional(),
-  note: z.string().optional(),
+  ownership: z.string().default('').describe('Files or sections only this task may change.'),
+  acceptance: z.string().default('').describe('Done when: short and checkable.'),
+  status: z.enum(['pending', 'done']).default('pending').describe('"done" only for work finished while planning.'),
 });
 
 const WaveInputSchema = z.object({
@@ -811,7 +957,7 @@ server.registerTool(
   {
     title: 'Record Information Flow Handoff',
     description:
-      'Record a live information transfer between team members (e.g. Lead -> Scout, Scout -> Lead with brief.md, Engineer -> Critic, Critic -> Engineer) so the live diagram and timeline show exact context flow.',
+      'Record work outside the plan\'s tasks: Scout, Architect or Designer helping while you plan. update_task records everything else, so don\'t repeat it here.',
     inputSchema: {
       conversationId: z.string().optional(),
       runId: z.string().optional(),
@@ -826,11 +972,9 @@ server.registerTool(
       artifacts: z.array(z.string()).default([]).describe('Files, briefs, or artifacts transferred in this hop.'),
       model: z.string().optional().describe('Model used by the active specialist on this hop. A tier name (fast, light, standard, strong, max) also works.'),
       taskId: z.string().optional(),
-      wave: z.number().int().min(1).optional(),
       runStatus: z
         .enum(['idle', 'planning', 'awaiting_approval', 'executing', 'reviewing', 'completed', 'blocked'])
         .optional(),
-      active: z.boolean().optional(),
     },
   },
   async (args, extra) => {
@@ -880,8 +1024,6 @@ server.registerTool(
       artifacts: args.artifacts ?? [],
       model: resolveModel(args.model),
       taskId: args.taskId,
-      wave: args.wave,
-      active: args.active,
     });
 
     run.updatedAt = new Date().toISOString();
@@ -907,14 +1049,16 @@ server.registerTool(
   {
     title: 'Set Tech Team Plan',
     description:
-      'Publish or update the active conversation execution plan (waves, specialists, models, ownership, acceptance criteria) for the live Tech Team UI.',
+      'Publish or change the plan. Starts the run if needed, shows the plan for approval and writes plan.md to runDir. waves example: [{"wave":1,"name":"Build","tasks":[{"id":"T1","title":"...","owner":"engineer","model":"standard","ownership":"...","acceptance":"..."}]}]',
     inputSchema: {
       conversationId: z.string().optional(),
       runId: z.string().optional(),
       title: z.string(),
       domain: z.enum(['swe', 'research', 'writing', 'analysis', 'hybrid']).default('hybrid'),
       goal: z.string(),
-      briefSummary: z.string().optional(),
+      briefSummary: z.string().optional().describe('Background in 1-2 sentences.'),
+      notes: z.string().optional().describe('Constraints and decisions specialists need beyond the tasks (project path, conventions). Goes into plan.md.'),
+      runDir: z.string().optional().describe("Absolute path of the run folder (named after runId). The tracker writes plan.md there: don't write it yourself."),
       status: z
         .enum(['idle', 'planning', 'awaiting_approval', 'executing', 'reviewing', 'completed', 'blocked'])
         .default('awaiting_approval'),
@@ -954,9 +1098,9 @@ server.registerTool(
         const next: TaskItem = {
           ...t,
           model: resolveModel(t.model),
-          enabled: t.enabled ?? true,
-          reviewRounds: t.reviewRounds ?? 0,
-          escalated: t.escalated ?? false,
+          enabled: true,
+          reviewRounds: 0,
+          escalated: false,
         };
         const previous = previousTasks.find((p) => isSameTask(p, next));
         if (!previous) hasNewWork = true;
@@ -981,11 +1125,25 @@ server.registerTool(
       status: existing?.status === 'paused' ? 'paused' : planStatus,
       pausedFrom: existing?.status === 'paused' ? planStatus : undefined,
       approvedAt,
+      runDir: args.runDir ?? existing?.runDir,
+      notes: args.notes ?? existing?.notes,
       updatedAt: new Date().toISOString(),
       waves,
       flow: keptFlow,
     };
 
+    if (!existing) {
+      appendFlow(run, {
+        from: 'user',
+        to: 'lead',
+        kind: 'dispatch',
+        label: 'Task Received',
+        summary: args.goal,
+        artifacts: [],
+        active: false,
+      });
+    }
+    const planFile = writePlanFile(run);
     const totalTasks = run.waves.reduce((sum, w) => sum + w.tasks.length, 0);
     if (planStatus === 'awaiting_approval') {
       appendFlow(run, {
@@ -1012,7 +1170,7 @@ server.registerTool(
       content: [
         {
           type: 'text',
-          text: `${controlNotice(run)}Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).${planStatus !== args.status ? ' This plan has work the user has not approved: wait for their approval before starting tasks.' : ''}`,
+          text: `${controlNotice(run)}Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).${planStatus !== args.status ? ' This plan has work the user has not approved: wait for their approval before starting tasks.' : ''}${planFile ? ` Wrote ${planFile}.` : ''}`,
         },
       ],
       structuredContent: payload,
@@ -1248,65 +1406,56 @@ server.registerTool(
   {
     title: 'Log Tech Team Run',
     description:
-      'Append a compact telemetry entry to memory/run-log.jsonl at the end of a tech-team run for future tech-team-retro audits.',
+      'Close the run and log it for retros. Task counts, review rounds, models and token use are filled in by the tracker.',
     inputSchema: {
       conversationId: z.string().optional(),
       runId: z.string().optional(),
-      title: z.string(),
-      domain: z.enum(['swe', 'research', 'writing', 'analysis', 'hybrid']).default('hybrid'),
-      tasksCount: z.number().int().min(0),
-      modelsUsed: z.array(z.string()).default([]),
-      criticRounds: z.number().int().min(0).default(1),
-      escalations: z.number().int().min(0).default(0),
-      outcome: z.enum(['accepted', 'revised', 'blocked']).default('accepted'),
+      outcome: z.enum(['accepted', 'revised', 'blocked']).default('accepted').describe('accepted: Critic passed first time; revised: passed after fixes; blocked: not finished.'),
       lessonsNoted: z.array(z.string()).optional(),
     },
   },
   async (args, extra) => {
     const store = readStore();
     const convId = resolveConversationId(args.conversationId, extra);
-    // A run that never used the tracker can still be logged; a wrong id can't.
-    const hasRuns = getConversationRuns(store, convId).length > 0;
-    const target = hasRuns ? getRunToChange(store, convId, args.runId) : null;
-    if (typeof target === 'string') return errorReply(target);
-    const run = target;
+    const run = getRunToChange(store, convId, args.runId);
+    if (typeof run === 'string') return errorReply(run);
+    const outcome = run.status === 'cancelled' ? 'cancelled' : args.outcome;
+    const stats = deriveRunStats(run);
+    const tokens = readTokenUsage(run);
+    const tokenText = tokens ? ` ${describeTokens(tokens)}.` : '';
     const entry: RunLogEntry = {
       timestamp: new Date().toISOString(),
-      runId: args.runId || run?.runId || `run-${Date.now()}`,
+      runId: run.runId,
       conversationId: convId,
-      title: args.title,
-      domain: args.domain,
-      tasksCount: args.tasksCount,
-      modelsUsed: args.modelsUsed.map((m) => resolveModel(m)),
-      criticRounds: args.criticRounds,
-      escalations: args.escalations,
-      outcome: args.outcome,
+      title: run.title,
+      domain: run.domain,
+      ...stats,
+      outcome,
       lessonsNoted: args.lessonsNoted ?? [],
+      tokens,
     };
     saveRunLogEntry(entry);
 
-    if (run) {
-      for (const f of run.flow) f.active = false;
-      appendFlow(run, {
-        from: 'lead',
-        to: 'user',
-        kind: 'synthesis',
-        label: `Delivered (${args.outcome})`,
-        summary: `Synthesized ${args.tasksCount} task(s) across ${args.criticRounds} Critic round(s), ${args.escalations} escalation(s).`,
-        artifacts: [],
-        active: false,
-      });
-      if (run.status !== 'cancelled') run.status = args.outcome === 'blocked' ? 'blocked' : 'completed';
-      run.updatedAt = new Date().toISOString();
-      writeStore(store);
-    }
+    for (const f of run.flow) f.active = false;
+    appendFlow(run, {
+      from: 'lead',
+      to: 'user',
+      kind: 'synthesis',
+      label: outcome === 'cancelled' ? 'Closed (cancelled)' : outcome === 'blocked' ? 'Stopped (blocked)' : `Delivered (${outcome})`,
+      summary: `${stats.tasksCount} task(s), ${stats.criticRounds} Critic round(s), ${stats.escalations} escalation(s).${tokenText}`,
+      artifacts: [],
+      active: false,
+    });
+    if (run.status !== 'cancelled') run.status = outcome === 'blocked' ? 'blocked' : 'completed';
+    run.updatedAt = new Date().toISOString();
+    writeStore(store);
 
-    const payload = buildDashboardPayload('flow', convId, false, run?.runId);
+    const payload = buildDashboardPayload('flow', convId, false, run.runId);
     return {
       content: [
         {
           type: 'text',
-          text: `Logged run "${entry.title}" (${entry.outcome}, ${entry.criticRounds} Critic round(s), ${entry.escalations} escalation(s)). Total logged runs: ${payload.stats.totalRuns}.`,
+          text: `Logged run "${entry.title}" (${entry.outcome}, ${entry.criticRounds} Critic round(s), ${entry.escalations} escalation(s)).${tokenText}`,
         },
       ],
       structuredContent: payload,

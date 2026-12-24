@@ -27,11 +27,12 @@ Compute and analyze:
 - **Run volume & domain mix:** SWE vs. research vs. writing vs. analysis.
 - **Quality & Critic bounce rate:** Which specialist or task type triggers `CHANGES_REQUESTED` most often, and why?
 - **Model routing efficiency:** Which task types repeatedly escalate to the `strong` tier (wasting a first pass), vs. which `strong` tasks were trivial and could safely drop to `standard` or `light`? Tiers and their models are listed by `get_memory` (from `models.json`).
+- **Token use** (`tokens` in the run log, when present; `input` is uncached): input per task, share per role, and cache rate. Look for small jobs that got a large team, a Lead using more than about a third, and roles with many turns.
 - **Memory hygiene:** Is `memory/lessons.md` exceeding ~50 bullets, or containing duplicates, contradictions, or overly narrow one-off notes?
 
 ### Step 3 — Present Concrete Upgrade Proposal (Mandatory Approval Gate)
 Never silently rewrite specialist prompts or routing rules. Present a crisp, numbered proposal covering:
-1. **Metrics Snapshot** (table: total runs, first-pass acceptance rate, avg Critic rounds, escalation rate).
+1. **Metrics Snapshot** (table: total runs, first-pass acceptance rate, avg Critic rounds, escalation rate, tokens per run). Leave out `cancelled` runs: they say nothing about quality.
 2. **Proposed Prompt Upgrades (`agents/*.md`):** Exact checklist items or guardrails to add/tighten (and why, backed by log evidence).
 3. **Proposed Routing Tweaks:** Task types to move between tiers (`fast`, `light`, `standard`, `strong`, `max`) in `skills/tech-team/SKILL.md`, and, only if a tier itself should use a different model, the change to `models.json`.
 4. **Memory Cleanup (`memory/lessons.md` / `preferences.md`):** Duplicates merged, stale entries pruned, or proven lessons promoted directly into `agents/*.md`.

@@ -28910,7 +28910,7 @@ function controlNotice(run) {
     return "\u23F8 RUN PAUSED BY THE USER. Start nothing new (new running tasks are refused). Let specialists already working finish, record their results, tell the user what is waiting, then wait until they resume.\n\n";
   }
   if (run.status === "cancelled") {
-    return '\u26D4 RUN CANCELLED BY THE USER. Stop all work: launch nothing, stop running specialists if you can, record what finished, give the user a short summary, then call log_run with outcome "blocked".\n\n';
+    return "\u26D4 RUN CANCELLED BY THE USER. Stop all work: launch nothing, stop running specialists if you can, record what finished, give the user a short summary, then call log_run.\n\n";
   }
   return "";
 }
@@ -28933,6 +28933,7 @@ function approveRun(run, note) {
   }
   run.approvedAt = (/* @__PURE__ */ new Date()).toISOString();
   run.status = "executing";
+  writePlanFile(run);
   appendFlow(run, {
     from: "user",
     to: "lead",
@@ -28983,6 +28984,8 @@ function normalizeRun(raw, fallbackConvId) {
     status: raw.status || "idle",
     pausedFrom: raw.pausedFrom,
     approvedAt: raw.approvedAt === void 0 ? legacyApprovedAt : raw.approvedAt,
+    runDir: raw.runDir,
+    notes: raw.notes,
     updatedAt: raw.updatedAt || (/* @__PURE__ */ new Date()).toISOString(),
     userNote: raw.userNote,
     waves: Array.isArray(raw.waves) ? raw.waves : [],
@@ -29157,6 +29160,8 @@ var OUTCOME_ALIASES = {
   revised: "revised",
   changes_requested: "revised",
   blocked: "blocked",
+  cancelled: "cancelled",
+  canceled: "cancelled",
   fail: "blocked",
   failed: "blocked"
 };
@@ -29212,6 +29217,108 @@ function saveRunLogEntry(entry) {
   const lines = readTextSafe(runLogFile).split(/\r?\n/).filter((l) => l.trim());
   writeFileAtomic(runLogFile, [...lines.filter((l) => !isSameRun(l)), JSON.stringify(entry)].join("\n") + "\n");
 }
+function writePlanFile(run) {
+  if (!run.runDir || !import_node_path.default.isAbsolute(run.runDir) || import_node_path.default.basename(run.runDir) !== run.runId) return null;
+  const lines = [`# ${run.title}`, "", `Run: ${run.runId}`, "", "## Goal", run.goal, ""];
+  if (run.briefSummary) lines.push("## Background", run.briefSummary, "");
+  if (run.notes) lines.push("## Constraints and decisions", run.notes, "");
+  for (const w2 of run.waves) {
+    lines.push(`## Wave ${w2.wave}: ${w2.name}`, "");
+    for (const t of w2.tasks) {
+      if (t.enabled === false) {
+        lines.push(`### ${t.id}: ${t.title} (switched off by the user: don't do this)`, "");
+        continue;
+      }
+      lines.push(`### ${t.id}: ${t.title}`, `- Owner: ${t.owner} (${t.model})`);
+      if (t.ownership) lines.push(`- Owns: ${t.ownership}`);
+      if (t.acceptance) lines.push(`- Done when: ${t.acceptance}`);
+      lines.push("");
+    }
+  }
+  const file2 = import_node_path.default.join(run.runDir, "plan.md");
+  try {
+    writeFileAtomic(file2, lines.join("\n"));
+    return file2;
+  } catch {
+    return null;
+  }
+}
+function deriveRunStats(run) {
+  const tasks = run.waves.flatMap((w2) => w2.tasks).filter((t) => t.enabled !== false);
+  const reviewed = run.flow.some((e) => e.to === "critic" || e.from === "critic");
+  const fixRounds = Math.max(0, ...tasks.filter((t) => t.owner !== "critic").map((t) => t.reviewRounds ?? 0));
+  const models = run.flow.map((e) => e.to === "user" || e.to === "lead" ? void 0 : e.model).filter((m2) => Boolean(m2));
+  return {
+    tasksCount: tasks.length,
+    criticRounds: reviewed ? 1 + fixRounds : 0,
+    escalations: run.flow.filter((e) => e.kind === "escalation").length,
+    modelsUsed: [...new Set(models)]
+  };
+}
+var brainDir = parseArg("--brain-dir=") ?? import_node_path.default.resolve(dataDir, "..", "..", "brain");
+function readTranscript(conversationId) {
+  if (!/^[\w-]+$/.test(conversationId)) return [];
+  const file2 = import_node_path.default.join(brainDir, conversationId, ".system_generated", "logs", "transcript.jsonl");
+  const rows = [];
+  for (const line of readTextSafe(file2).split("\n")) {
+    try {
+      if (line.trim()) rows.push(JSON.parse(line));
+    } catch {
+    }
+  }
+  return rows;
+}
+function countTokens(rows) {
+  const total = { turns: 0, input: 0, cached: 0, output: 0 };
+  for (const r2 of rows) {
+    if (r2.type !== "PLANNER_RESPONSE") continue;
+    total.turns += 1;
+    total.input += Number(r2.input_tokens) || 0;
+    total.cached += Number(r2.cache_read_tokens) || 0;
+    total.output += Number(r2.output_tokens) || 0;
+  }
+  return total;
+}
+function readTokenUsage(run) {
+  try {
+    const time3 = (iso) => iso ? Date.parse(iso) : NaN;
+    const firstEvent = time3(run.flow[0]?.timestamp);
+    const rows = readTranscript(run.conversationId);
+    const start = Math.max(
+      ...rows.filter((r2) => r2.type === "USER_INPUT" && time3(r2.created_at) <= firstEvent).map((r2) => time3(r2.created_at))
+    );
+    if (!Number.isFinite(start)) return void 0;
+    const byRole = { lead: countTokens(rows.filter((r2) => time3(r2.created_at) >= start)) };
+    const agentsDir = import_node_path.default.join(brainDir, run.conversationId, ".system_generated", "subagents");
+    for (const f2 of import_node_fs.default.existsSync(agentsDir) ? import_node_fs.default.readdirSync(agentsDir) : []) {
+      if (!f2.endsWith(".json")) continue;
+      const agent = JSON.parse(readTextSafe(import_node_path.default.join(agentsDir, f2), "{}"));
+      const agentRows = readTranscript(agent.conversationId ?? "");
+      if (agentRows.length === 0 || !(time3(agentRows[0].created_at) >= start)) continue;
+      const role = agent.subagentDescriptor?.typeName ?? "other";
+      const sum = byRole[role] ?? { turns: 0, input: 0, cached: 0, output: 0 };
+      const add = countTokens(agentRows);
+      byRole[role] = {
+        turns: sum.turns + add.turns,
+        input: sum.input + add.input,
+        cached: sum.cached + add.cached,
+        output: sum.output + add.output
+      };
+    }
+    const all = Object.values(byRole);
+    const total = (key) => all.reduce((n, c) => n + c[key], 0);
+    if (total("input") + total("cached") === 0) return void 0;
+    return { turns: total("turns"), input: total("input"), cached: total("cached"), output: total("output"), byRole };
+  } catch {
+    return void 0;
+  }
+}
+function describeTokens(u2) {
+  const short = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}K`;
+  const all = (c) => c.input + c.cached;
+  const shares = Object.entries(u2.byRole).sort((a, b) => all(b[1]) - all(a[1])).map(([role, c]) => `${role} ${Math.round(100 * all(c) / all(u2))}%`);
+  return `${short(all(u2))} tokens in (${Math.round(100 * u2.cached / all(u2))}% cached), ${short(u2.output)} out: ${shares.join(", ")}`;
+}
 var MAX_MEMORY_BACKUPS = 10;
 function backupMemoryFile(file2) {
   if (!import_node_fs.default.existsSync(file2)) return;
@@ -29227,10 +29334,11 @@ function backupMemoryFile(file2) {
 }
 function computeStats(entries) {
   const totalRuns = entries.length;
+  const finished = entries.filter((e) => e.outcome !== "cancelled");
   const acceptedFirstPass = entries.filter(
     (e) => e.outcome === "accepted" && (e.criticRounds ?? 0) <= 1
   ).length;
-  const totalCriticRounds = entries.reduce((sum, e) => sum + (e.criticRounds ?? 0), 0);
+  const totalCriticRounds = finished.reduce((sum, e) => sum + (e.criticRounds ?? 0), 0);
   const totalEscalations = entries.reduce((sum, e) => sum + (e.escalations ?? 0), 0);
   const domainCounts = {};
   for (const e of entries) {
@@ -29239,8 +29347,8 @@ function computeStats(entries) {
   }
   return {
     totalRuns,
-    firstPassRate: totalRuns > 0 ? Math.round(acceptedFirstPass / totalRuns * 100) : 0,
-    avgCriticRounds: totalRuns > 0 ? Number((totalCriticRounds / totalRuns).toFixed(2)) : 0,
+    firstPassRate: finished.length > 0 ? Math.round(acceptedFirstPass / finished.length * 100) : 0,
+    avgCriticRounds: finished.length > 0 ? Number((totalCriticRounds / finished.length).toFixed(2)) : 0,
     totalEscalations,
     domainCounts
   };
@@ -29358,17 +29466,9 @@ var TaskInputSchema = external_exports.object({
   title: external_exports.string(),
   owner: RoleEnum,
   model: external_exports.string().describe("Model name, or a tier from models.json (fast, light, standard, strong, max)."),
-  complexity: external_exports.enum(["low", "medium", "high", "verification"]).default("medium"),
-  ownership: external_exports.string().default(""),
-  acceptance: external_exports.string().default(""),
-  status: external_exports.enum(["pending", "running", "in_review", "done", "blocked", "skipped"]).default("pending"),
-  enabled: external_exports.boolean().default(true),
-  inputsPassed: external_exports.array(external_exports.string()).optional(),
-  handoffSummary: external_exports.string().optional(),
-  filesTouched: external_exports.array(external_exports.string()).optional(),
-  reviewRounds: external_exports.number().int().min(0).optional(),
-  escalated: external_exports.boolean().optional(),
-  note: external_exports.string().optional()
+  ownership: external_exports.string().default("").describe("Files or sections only this task may change."),
+  acceptance: external_exports.string().default("").describe("Done when: short and checkable."),
+  status: external_exports.enum(["pending", "done"]).default("pending").describe('"done" only for work finished while planning.')
 });
 var WaveInputSchema = external_exports.object({
   wave: external_exports.number().int().min(1),
@@ -29379,7 +29479,7 @@ server.registerTool(
   "record_handoff",
   {
     title: "Record Information Flow Handoff",
-    description: "Record a live information transfer between team members (e.g. Lead -> Scout, Scout -> Lead with brief.md, Engineer -> Critic, Critic -> Engineer) so the live diagram and timeline show exact context flow.",
+    description: "Record work outside the plan's tasks: Scout, Architect or Designer helping while you plan. update_task records everything else, so don't repeat it here.",
     inputSchema: {
       conversationId: external_exports.string().optional(),
       runId: external_exports.string().optional(),
@@ -29394,9 +29494,7 @@ server.registerTool(
       artifacts: external_exports.array(external_exports.string()).default([]).describe("Files, briefs, or artifacts transferred in this hop."),
       model: external_exports.string().optional().describe("Model used by the active specialist on this hop. A tier name (fast, light, standard, strong, max) also works."),
       taskId: external_exports.string().optional(),
-      wave: external_exports.number().int().min(1).optional(),
-      runStatus: external_exports.enum(["idle", "planning", "awaiting_approval", "executing", "reviewing", "completed", "blocked"]).optional(),
-      active: external_exports.boolean().optional()
+      runStatus: external_exports.enum(["idle", "planning", "awaiting_approval", "executing", "reviewing", "completed", "blocked"]).optional()
     }
   },
   async (args, extra) => {
@@ -29433,9 +29531,7 @@ server.registerTool(
       summary: args.summary,
       artifacts: args.artifacts ?? [],
       model: resolveModel(args.model),
-      taskId: args.taskId,
-      wave: args.wave,
-      active: args.active
+      taskId: args.taskId
     });
     run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     store.activeConversationId = convId;
@@ -29456,14 +29552,16 @@ server.registerTool(
   "set_plan",
   {
     title: "Set Tech Team Plan",
-    description: "Publish or update the active conversation execution plan (waves, specialists, models, ownership, acceptance criteria) for the live Tech Team UI.",
+    description: 'Publish or change the plan. Starts the run if needed, shows the plan for approval and writes plan.md to runDir. waves example: [{"wave":1,"name":"Build","tasks":[{"id":"T1","title":"...","owner":"engineer","model":"standard","ownership":"...","acceptance":"..."}]}]',
     inputSchema: {
       conversationId: external_exports.string().optional(),
       runId: external_exports.string().optional(),
       title: external_exports.string(),
       domain: external_exports.enum(["swe", "research", "writing", "analysis", "hybrid"]).default("hybrid"),
       goal: external_exports.string(),
-      briefSummary: external_exports.string().optional(),
+      briefSummary: external_exports.string().optional().describe("Background in 1-2 sentences."),
+      notes: external_exports.string().optional().describe("Constraints and decisions specialists need beyond the tasks (project path, conventions). Goes into plan.md."),
+      runDir: external_exports.string().optional().describe("Absolute path of the run folder (named after runId). The tracker writes plan.md there: don't write it yourself."),
       status: external_exports.enum(["idle", "planning", "awaiting_approval", "executing", "reviewing", "completed", "blocked"]).default("awaiting_approval"),
       preserveFlow: external_exports.boolean().default(true),
       waves: external_exports.array(WaveInputSchema)
@@ -29490,9 +29588,9 @@ server.registerTool(
         const next = {
           ...t,
           model: resolveModel(t.model),
-          enabled: t.enabled ?? true,
-          reviewRounds: t.reviewRounds ?? 0,
-          escalated: t.escalated ?? false
+          enabled: true,
+          reviewRounds: 0,
+          escalated: false
         };
         const previous = previousTasks.find((p2) => isSameTask(p2, next));
         if (!previous) hasNewWork = true;
@@ -29511,10 +29609,24 @@ server.registerTool(
       status: existing?.status === "paused" ? "paused" : planStatus,
       pausedFrom: existing?.status === "paused" ? planStatus : void 0,
       approvedAt,
+      runDir: args.runDir ?? existing?.runDir,
+      notes: args.notes ?? existing?.notes,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
       waves,
       flow: keptFlow
     };
+    if (!existing) {
+      appendFlow(run, {
+        from: "user",
+        to: "lead",
+        kind: "dispatch",
+        label: "Task Received",
+        summary: args.goal,
+        artifacts: [],
+        active: false
+      });
+    }
+    const planFile = writePlanFile(run);
     const totalTasks = run.waves.reduce((sum, w2) => sum + w2.tasks.length, 0);
     if (planStatus === "awaiting_approval") {
       appendFlow(run, {
@@ -29539,7 +29651,7 @@ server.registerTool(
       content: [
         {
           type: "text",
-          text: `${controlNotice(run)}Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).${planStatus !== args.status ? " This plan has work the user has not approved: wait for their approval before starting tasks." : ""}`
+          text: `${controlNotice(run)}Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).${planStatus !== args.status ? " This plan has work the user has not approved: wait for their approval before starting tasks." : ""}${planFile ? ` Wrote ${planFile}.` : ""}`
         }
       ],
       structuredContent: payload
@@ -29748,62 +29860,54 @@ server.registerTool(
   "log_run",
   {
     title: "Log Tech Team Run",
-    description: "Append a compact telemetry entry to memory/run-log.jsonl at the end of a tech-team run for future tech-team-retro audits.",
+    description: "Close the run and log it for retros. Task counts, review rounds, models and token use are filled in by the tracker.",
     inputSchema: {
       conversationId: external_exports.string().optional(),
       runId: external_exports.string().optional(),
-      title: external_exports.string(),
-      domain: external_exports.enum(["swe", "research", "writing", "analysis", "hybrid"]).default("hybrid"),
-      tasksCount: external_exports.number().int().min(0),
-      modelsUsed: external_exports.array(external_exports.string()).default([]),
-      criticRounds: external_exports.number().int().min(0).default(1),
-      escalations: external_exports.number().int().min(0).default(0),
-      outcome: external_exports.enum(["accepted", "revised", "blocked"]).default("accepted"),
+      outcome: external_exports.enum(["accepted", "revised", "blocked"]).default("accepted").describe("accepted: Critic passed first time; revised: passed after fixes; blocked: not finished."),
       lessonsNoted: external_exports.array(external_exports.string()).optional()
     }
   },
   async (args, extra) => {
     const store = readStore();
     const convId = resolveConversationId(args.conversationId, extra);
-    const hasRuns = getConversationRuns(store, convId).length > 0;
-    const target = hasRuns ? getRunToChange(store, convId, args.runId) : null;
-    if (typeof target === "string") return errorReply(target);
-    const run = target;
+    const run = getRunToChange(store, convId, args.runId);
+    if (typeof run === "string") return errorReply(run);
+    const outcome = run.status === "cancelled" ? "cancelled" : args.outcome;
+    const stats = deriveRunStats(run);
+    const tokens = readTokenUsage(run);
+    const tokenText = tokens ? ` ${describeTokens(tokens)}.` : "";
     const entry = {
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-      runId: args.runId || run?.runId || `run-${Date.now()}`,
+      runId: run.runId,
       conversationId: convId,
-      title: args.title,
-      domain: args.domain,
-      tasksCount: args.tasksCount,
-      modelsUsed: args.modelsUsed.map((m2) => resolveModel(m2)),
-      criticRounds: args.criticRounds,
-      escalations: args.escalations,
-      outcome: args.outcome,
-      lessonsNoted: args.lessonsNoted ?? []
+      title: run.title,
+      domain: run.domain,
+      ...stats,
+      outcome,
+      lessonsNoted: args.lessonsNoted ?? [],
+      tokens
     };
     saveRunLogEntry(entry);
-    if (run) {
-      for (const f2 of run.flow) f2.active = false;
-      appendFlow(run, {
-        from: "lead",
-        to: "user",
-        kind: "synthesis",
-        label: `Delivered (${args.outcome})`,
-        summary: `Synthesized ${args.tasksCount} task(s) across ${args.criticRounds} Critic round(s), ${args.escalations} escalation(s).`,
-        artifacts: [],
-        active: false
-      });
-      if (run.status !== "cancelled") run.status = args.outcome === "blocked" ? "blocked" : "completed";
-      run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-      writeStore(store);
-    }
-    const payload = buildDashboardPayload("flow", convId, false, run?.runId);
+    for (const f2 of run.flow) f2.active = false;
+    appendFlow(run, {
+      from: "lead",
+      to: "user",
+      kind: "synthesis",
+      label: outcome === "cancelled" ? "Closed (cancelled)" : outcome === "blocked" ? "Stopped (blocked)" : `Delivered (${outcome})`,
+      summary: `${stats.tasksCount} task(s), ${stats.criticRounds} Critic round(s), ${stats.escalations} escalation(s).${tokenText}`,
+      artifacts: [],
+      active: false
+    });
+    if (run.status !== "cancelled") run.status = outcome === "blocked" ? "blocked" : "completed";
+    run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    writeStore(store);
+    const payload = buildDashboardPayload("flow", convId, false, run.runId);
     return {
       content: [
         {
           type: "text",
-          text: `Logged run "${entry.title}" (${entry.outcome}, ${entry.criticRounds} Critic round(s), ${entry.escalations} escalation(s)). Total logged runs: ${payload.stats.totalRuns}.`
+          text: `Logged run "${entry.title}" (${entry.outcome}, ${entry.criticRounds} Critic round(s), ${entry.escalations} escalation(s)).${tokenText}`
         }
       ],
       structuredContent: payload

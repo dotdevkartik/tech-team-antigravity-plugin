@@ -20,7 +20,7 @@ before(async () => {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [serverPath, `--data-dir=${tmp}`, `--memory-dir=${path.join(tmp, 'memory')}`],
+      args: [serverPath, `--data-dir=${tmp}`, `--memory-dir=${path.join(tmp, 'memory')}`, `--brain-dir=${path.join(tmp, 'brain')}`],
     }),
   );
 });
@@ -229,12 +229,91 @@ test('logging a run again replaces its entry', async () => {
   await approvedRun(other, 'same-id');
   const logFile = path.join(tmp, 'memory', 'run-log.jsonl');
   const entries = () => fs.readFileSync(logFile, 'utf8').trim().split('\n').filter((l) => l.includes('same-id')).map((l) => JSON.parse(l));
-  await call('log_run', { runId: 'same-id', title: 'A', tasksCount: 1, outcome: 'blocked' });
-  await call('log_run', { runId: 'same-id', title: 'A', tasksCount: 2, outcome: 'accepted' });
+  await call('log_run', { runId: 'same-id', outcome: 'blocked' });
+  await call('log_run', { runId: 'same-id', outcome: 'accepted' });
   assert.equal(entries().length, 1);
   assert.equal(entries()[0].outcome, 'accepted');
-  await other('log_run', { runId: 'same-id', title: 'B', tasksCount: 1 });
+  await other('log_run', { runId: 'same-id' });
   assert.equal(entries().length, 2, 'another chat with the same run id is a different run');
+});
+
+// --- Cost: the tracker does the bookkeeping --------------------------------
+
+const lastLogEntry = () =>
+  JSON.parse(fs.readFileSync(path.join(tmp, 'memory', 'run-log.jsonl'), 'utf8').trim().split('\n').at(-1));
+
+test('set_plan alone starts the run and writes plan.md', async () => {
+  const call = chat();
+  const runDir = path.join(tmp, 'runs', 'r1');
+  const r = await call('set_plan', plan('r1', { runDir, notes: 'Project: C:/demo', briefSummary: 'New project' }, [{ ...T1, ownership: 'app.js', acceptance: 'tests pass' }, T2]));
+  assert.equal(r.run.flow[0].label, 'Task Received');
+  const file = path.join(runDir, 'plan.md');
+  assert.ok(r.text.includes(file));
+  for (const part of ['Project: C:/demo', 'New project', 'T1: Build it', 'Owns: app.js', 'Done when: tests pass']) {
+    assert.ok(fs.readFileSync(file, 'utf8').includes(part), part);
+  }
+  await call('app_update_plan_draft', { runId: 'r1', tasks: [{ id: 'T1', enabled: false }], approve: true });
+  assert.match(fs.readFileSync(file, 'utf8'), /T1: Build it \(switched off by the user/);
+});
+
+test('plan.md is only written to a folder named after the run', async () => {
+  const call = chat();
+  const elsewhere = path.join(tmp, 'project');
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, 'plan.md'), 'mine');
+  assert.equal((await call('set_plan', plan('r1', { runDir: elsewhere }))).error, false);
+  assert.equal(fs.readFileSync(path.join(elsewhere, 'plan.md'), 'utf8'), 'mine');
+});
+
+test('log_run fills in the statistics itself', async () => {
+  const call = chat();
+  await approvedRun(call);
+  await call('update_task', { runId: 'r1', taskId: 'T1', status: 'running' });
+  await call('update_task', { runId: 'r1', taskId: 'T1', status: 'in_review' });
+  await call('update_task', { runId: 'r1', taskId: 'T1', status: 'running', model: 'strong', escalated: true, reviewRounds: 1 });
+  await call('update_task', { runId: 'r1', taskId: 'T1', status: 'done' });
+  await call('log_run', { runId: 'r1', outcome: 'revised' });
+  const e = lastLogEntry();
+  assert.deepEqual([e.title, e.tasksCount, e.criticRounds, e.escalations, e.modelsUsed.length], ['Demo', 2, 2, 1, 2]);
+  assert.equal(e.tokens, undefined, 'no transcripts, no token numbers');
+});
+
+test('a cancelled run is logged as cancelled, not as a delivery', async () => {
+  const call = chat();
+  await approvedRun(call);
+  await call('control_run', { runId: 'r1', action: 'cancel' });
+  const { run } = await call('log_run', { runId: 'r1', outcome: 'accepted' });
+  assert.equal(lastLogEntry().outcome, 'cancelled');
+  assert.equal(run.flow.at(-1).label, 'Closed (cancelled)');
+});
+
+test('token use counts the Lead and specialists of this run only', async () => {
+  const call = chat();
+  const conversationId = `chat-${convCounter}`;
+  const at = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
+  const turn = (seconds, input_tokens, cache_read_tokens, output_tokens) => ({ type: 'PLANNER_RESPONSE', created_at: at(seconds), input_tokens, cache_read_tokens, output_tokens });
+  const write = (id, rows) => {
+    const dir = path.join(tmp, 'brain', id, '.system_generated', 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'transcript.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n{"half": ');
+  };
+  write(conversationId, [
+    { type: 'USER_INPUT', created_at: at(-900) }, turn(-890, 9999, 9999, 9999),
+    { type: 'USER_INPUT', created_at: at(-60) }, turn(-50, 100, 900, 10), turn(1, 100, 900, 10),
+  ]);
+  write('agent-old', [turn(-880, 5000, 0, 5000)]);
+  write('agent-new', [turn(2, 500, 1500, 30)]);
+  const agents = path.join(tmp, 'brain', conversationId, '.system_generated', 'subagents');
+  fs.mkdirSync(agents, { recursive: true });
+  for (const id of ['agent-old', 'agent-new']) {
+    fs.writeFileSync(path.join(agents, `${id}.json`), JSON.stringify({ conversationId: id, subagentDescriptor: { typeName: 'engineer' } }));
+  }
+  await approvedRun(call);
+  const r = await call('log_run', { runId: 'r1' });
+  const { tokens } = lastLogEntry();
+  assert.deepEqual([tokens.input, tokens.cached, tokens.output, tokens.turns], [700, 3300, 50, 3]);
+  assert.deepEqual(tokens.byRole.engineer, { turns: 1, input: 500, cached: 1500, output: 30 });
+  assert.match(r.text, /4K tokens in \(83% cached\).*lead 50%, engineer 50%/);
 });
 
 // --- Memory ----------------------------------------------------------------
