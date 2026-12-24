@@ -25,7 +25,7 @@ Use it for software engineering, UI work, research, writing and analysis.
 - **Parallel waves:** independent tasks run at the same time, each with its own files, so workers never edit the same file.
 - **Critic review:** every deliverable is checked against the plan's acceptance criteria. Fixes go back to the same specialist, at most two rounds, then it asks you.
 - **Model tiering:** fast models for routine work, stronger ones for design, hard problems and review. You can change any task's model before approving.
-- **Live tracker:** a side pane that follows the current chat, with a plan board and a live flow diagram you can replay.
+- **Live tracker:** a side pane that follows the current chat, with a plan board and a live flow diagram you can replay. Pause, resume or cancel a run from it at any time.
 - **Learns over time:** the team keeps your preferences and lessons from past runs, and a retro skill suggests improvements for you to approve.
 
 ## How a run works
@@ -79,6 +79,8 @@ Open **Tech Team** from the conversation's side pane (**+** menu). It follows th
 </p>
 
 **Flow** draws every handoff between specialists as it happens: tasks, shared context, Critic passes and fixes. Click a node or an activity row to focus on it. You can replay the run step by step, and click files to open them. If you run Tech Team more than once in a chat, a switcher lets you look back at earlier runs.
+
+While a run is live, a bar under the header lets you **Pause** (tasks already running finish, nothing new starts), **Resume**, or **Cancel run** (asks you to confirm). The Lead gets the message right away and the tracker refuses to start new tasks until you resume.
 
 <sub>Screenshots show a demo run, “Add dark mode to the settings page”.</sub>
 

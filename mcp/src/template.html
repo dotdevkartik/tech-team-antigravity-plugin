@@ -334,6 +334,35 @@
     .btn-primary:hover:not(:disabled) { filter: brightness(1.06); background: var(--tt-brand); }
     html[data-theme="dark"] .btn-primary { color: #0b1220; }
     .btn-sm { padding: 4px 10px; font-size: 11.5px; border-radius: 7px; }
+    .btn-danger { background: var(--danger); border-color: var(--danger); color: #ffffff; }
+    .btn-danger:hover:not(:disabled) { filter: brightness(1.06); }
+
+    /* Pause / Resume / Cancel bar under the header (only while a run is live) */
+    .run-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      margin: 8px 16px 0;
+      padding: 6px 8px 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
+    }
+    .run-controls.is-paused {
+      background: var(--warning-bg);
+      border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+    }
+    .run-controls.is-confirming {
+      background: var(--danger-bg);
+      border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    }
+    .rc-text { flex: 1 1 150px; min-width: 0; color: var(--text-secondary); }
+    .run-controls.is-paused .rc-text { color: var(--warning); }
+    .run-controls.is-confirming .rc-text { color: var(--danger); }
+    .rc-actions { display: flex; gap: 6px; flex: none; margin-left: auto; }
+    .rc-actions .btn { white-space: nowrap; }
     .btn-ghost {
       border-color: transparent;
       background: transparent;
@@ -1028,6 +1057,8 @@
         <button type="button" id="btn-collapse-ui" class="btn btn-sm hidden-el" title="Minimize to button">Minimize</button>
       </div>
     </header>
+
+    <div id="run-controls" class="run-controls hidden-el" role="group" aria-label="Run controls"></div>
 
     <div id="sync-notice" class="sync-notice hidden-el" role="status" aria-live="polite"></div>
 

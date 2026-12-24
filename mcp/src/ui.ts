@@ -15,7 +15,8 @@ type FlowEventKind =
   | 'review_pass'
   | 'review_bounce'
   | 'escalation'
-  | 'synthesis';
+  | 'synthesis'
+  | 'control';
 
 interface FlowEvent {
   id: string;
@@ -244,6 +245,10 @@ function statusMeta(status: string): { label: string; cls: string } {
       return { label: 'Done', cls: 'pill-success' };
     case 'blocked':
       return { label: 'Blocked', cls: 'pill-danger' };
+    case 'paused':
+      return { label: 'Paused', cls: 'pill-warning' };
+    case 'cancelled':
+      return { label: 'Cancelled', cls: 'pill-neutral' };
     case 'skipped':
       return { label: 'Skipped', cls: 'pill-neutral' };
     default:
@@ -270,6 +275,10 @@ function kindMeta(kind: FlowEventKind): { label: string; stroke: string; dashed:
       return { label: 'Escalated', stroke: 'var(--danger)', dashed: true };
     case 'synthesis':
       return { label: 'Delivered', stroke: 'var(--success)', dashed: false };
+    case 'control':
+      return { label: 'Control', stroke: 'var(--warning)', dashed: true };
+    default:
+      return { label: 'Update', stroke: 'var(--text-tertiary)', dashed: false };
   }
 }
 
@@ -557,6 +566,10 @@ function humanizeHopCaption(ev: FlowEvent): string {
       return `Escalated retry to stronger model`;
     case 'synthesis':
       return 'Delivered final verified result';
+    case 'control':
+      return 'Changed the run';
+    default:
+      return 'Update';
   }
 }
 
@@ -942,6 +955,111 @@ function renderHeader() {
       : 'Team is sleeping here';
   }
   syncCompactVisibility();
+  renderRunControls();
+}
+
+// ---------------------------------------------------------------------------
+// Run controls: Pause / Resume / Cancel. The server records the user's choice
+// (the Lead sees it on every tracker reply and new tasks are refused), and a chat
+// message tells the Lead right away in case it is idle.
+// ---------------------------------------------------------------------------
+let confirmingCancel = false;
+let controlBusy = false;
+const LIVE_STATUSES = ['planning', 'awaiting_approval', 'executing', 'reviewing', 'paused'];
+
+function renderRunControls() {
+  const el = document.getElementById('run-controls');
+  if (!el) return;
+  const run = state.run;
+  const status = run?.status ?? 'idle';
+  if (!canCallTools || !run || !LIVE_STATUSES.includes(status)) {
+    confirmingCancel = false;
+    el.classList.add('hidden-el');
+    el.dataset.key = '';
+    el.innerHTML = '';
+    return;
+  }
+
+  // Re-render only when something visible changed, so background refreshes
+  // don't steal keyboard focus from the buttons.
+  const key = `${run.runId}|${status}|${confirmingCancel}|${controlBusy}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+
+  const btn = (action: string, label: string, cls = 'btn btn-sm') =>
+    `<button type="button" class="${cls}" data-run-action="${action}" ${controlBusy ? 'disabled' : ''}>${label}</button>`;
+
+  let text: string;
+  let actions: string;
+  if (confirmingCancel) {
+    text = 'Cancel this run? Nothing new will start; finished work is kept.';
+    actions = btn('cancel-confirm', 'Cancel run', 'btn btn-sm btn-danger') + btn('cancel-dismiss', 'Keep going');
+  } else if (status === 'paused') {
+    text = 'Paused. Tasks already running can finish; nothing new starts.';
+    actions = btn('resume', 'Resume', 'btn btn-sm btn-primary') + btn('cancel-ask', 'Cancel run');
+  } else if (status === 'executing' || status === 'reviewing') {
+    text = 'The team is working.';
+    actions = btn('pause', 'Pause') + btn('cancel-ask', 'Cancel run');
+  } else {
+    text = status === 'awaiting_approval' ? 'Waiting for your approval.' : 'The team is planning.';
+    actions = btn('cancel-ask', 'Cancel run');
+  }
+
+  el.classList.remove('hidden-el');
+  el.classList.toggle('is-paused', status === 'paused' && !confirmingCancel);
+  el.classList.toggle('is-confirming', confirmingCancel);
+  el.innerHTML = `<span class="rc-text">${text}</span><span class="rc-actions">${actions}</span>`;
+}
+
+async function controlRun(action: 'pause' | 'resume' | 'cancel') {
+  const run = state.run;
+  if (!run || controlBusy) return;
+  controlBusy = true;
+  renderRunControls();
+  try {
+    const res = (await app.callServerTool({
+      name: 'control_run',
+      arguments: { runId: run.runId, action },
+    })) as { isError?: boolean; structuredContent?: DashboardPayload; content?: Array<{ text?: string }> };
+    if (res.structuredContent) applyPayload(res.structuredContent, false);
+    if (res.isError) {
+      showToast(res.content?.[0]?.text || "Couldn't change the run.");
+      return;
+    }
+    confirmingCancel = false;
+    const messages = {
+      pause: `Pause the tech-team run "${run.title}" (${run.runId}): let tasks already running finish, start nothing new, and wait until I resume.`,
+      resume: `Resume the tech-team run "${run.title}" (${run.runId}) from where it stopped.`,
+      cancel: `Cancel the tech-team run "${run.title}" (${run.runId}): stop all work, start nothing new, and give me a short summary of what was done.`,
+    };
+    if (canMessage) {
+      await sendToCurrentChat(messages[action]);
+    } else {
+      showToast('Done. The Lead will see it on its next update.');
+    }
+  } catch {
+    showToast("Couldn't change the run.");
+  } finally {
+    controlBusy = false;
+    renderRunControls();
+  }
+}
+
+function setupRunControls() {
+  document.getElementById('run-controls')?.addEventListener('click', (e) => {
+    const action = (e.target as HTMLElement).closest<HTMLElement>('[data-run-action]')?.dataset.runAction;
+    if (!action) return;
+    if (action === 'cancel-ask' || action === 'cancel-dismiss') {
+      confirmingCancel = action === 'cancel-ask';
+      renderRunControls();
+      // Keep keyboard users on the decision they're making.
+      document
+        .querySelector<HTMLElement>(`[data-run-action="${confirmingCancel ? 'cancel-dismiss' : 'cancel-ask'}"]`)
+        ?.focus();
+      return;
+    }
+    void controlRun(action === 'cancel-confirm' ? 'cancel' : (action as 'pause' | 'resume'));
+  });
 }
 
 function renderPlanTab() {
@@ -1607,7 +1725,8 @@ function scheduleAutoSync() {
     status === 'planning' ||
     status === 'awaiting_approval' ||
     status === 'executing' ||
-    status === 'reviewing';
+    status === 'reviewing' ||
+    status === 'paused';
   const delayMs = isActive ? 2200 : 7500;
   pollTimer = window.setTimeout(() => {
     void autoSyncTick();
@@ -1699,6 +1818,8 @@ async function boot() {
       pollTimer = null;
     }
   });
+
+  setupRunControls();
 
   document.getElementById('btn-expand-ui')?.addEventListener('click', () => {
     userToggledInline = true;

@@ -28898,6 +28898,26 @@ function describeTiers(config2) {
   );
   return lines.length > 0 ? lines.join("\n") : "(models.json missing or empty)";
 }
+function isUserControlled(status) {
+  return status === "paused" || status === "cancelled";
+}
+function isFinished(status) {
+  return status === "completed" || status === "cancelled";
+}
+function controlNotice(run) {
+  if (!run) return "";
+  if (run.status === "paused") {
+    return "\u23F8 RUN PAUSED BY THE USER. Start nothing new (new running tasks are refused). Let specialists already working finish, record their results, tell the user what is waiting, then wait until they resume.\n\n";
+  }
+  if (run.status === "cancelled") {
+    return '\u26D4 RUN CANCELLED BY THE USER. Stop all work: launch nothing, stop running specialists if you can, record what finished, give the user a short summary, then call log_run with outcome "blocked".\n\n';
+  }
+  return "";
+}
+function applyLeadStatus(run, status) {
+  if (run.status === "paused") run.pausedFrom = status;
+  else if (run.status !== "cancelled") run.status = status;
+}
 function readTextSafe(filePath, fallback = "") {
   try {
     return import_node_fs.default.readFileSync(filePath, "utf8");
@@ -28914,6 +28934,7 @@ function normalizeRun(raw, fallbackConvId) {
     goal: raw.goal || "",
     briefSummary: raw.briefSummary,
     status: raw.status || "idle",
+    pausedFrom: raw.pausedFrom,
     updatedAt: raw.updatedAt || (/* @__PURE__ */ new Date()).toISOString(),
     userNote: raw.userNote,
     waves: Array.isArray(raw.waves) ? raw.waves : [],
@@ -29231,7 +29252,7 @@ K3(
     const payload = buildDashboardPayload(args?.tab, resolvedConvId, args?.compact);
     const summary = payload.run ? `Tech Team tracker ready \u2014 "${payload.run.title}" (${payload.run.status}, ${payload.run.flow.length} flow event(s)).` : `Team is sleeping here \u2014 Tech Team has not been invoked in this chat yet.`;
     return {
-      content: [{ type: "text", text: summary }],
+      content: [{ type: "text", text: controlNotice(payload.run) + summary }],
       structuredContent: payload
     };
   }
@@ -29246,7 +29267,8 @@ var FlowKindEnum = external_exports.enum([
   "review_pass",
   "review_bounce",
   "escalation",
-  "synthesis"
+  "synthesis",
+  "control"
 ]);
 var TaskInputSchema = external_exports.object({
   id: external_exports.string(),
@@ -29300,7 +29322,7 @@ server.registerTool(
     const runs = getConversationRuns(store, convId);
     const latest = runs.length > 0 ? runs[runs.length - 1] : void 0;
     let run = args.runId ? runs.find((r2) => r2.runId === args.runId) : latest;
-    const startingNewAfterComplete = Boolean(latest && latest.status === "completed" && !args.runId) && (args.from === "user" || args.runStatus === "planning" || Boolean(args.runTitle && args.runTitle !== latest?.title));
+    const startingNewAfterComplete = Boolean(latest && isFinished(latest.status) && !args.runId) && (args.from === "user" || args.runStatus === "planning" || Boolean(args.runTitle && args.runTitle !== latest?.title));
     if (!run || startingNewAfterComplete) {
       const uniqueSuffix = runs.length + 1;
       run = {
@@ -29316,7 +29338,7 @@ server.registerTool(
       };
       pushRun(store, convId, run);
     }
-    if (args.runStatus) run.status = args.runStatus;
+    if (args.runStatus) applyLeadStatus(run, args.runStatus);
     if (args.runTitle) run.title = args.runTitle;
     if (args.goal) run.goal = args.goal;
     if (args.domain) run.domain = args.domain;
@@ -29340,7 +29362,7 @@ server.registerTool(
       content: [
         {
           type: "text",
-          text: `Recorded flow #${ev.seq}: ${ev.from} -> ${ev.to} [${ev.kind}] "${ev.label}".`
+          text: `${controlNotice(run)}Recorded flow #${ev.seq}: ${ev.from} -> ${ev.to} [${ev.kind}] "${ev.label}".`
         }
       ],
       structuredContent: payload
@@ -29369,7 +29391,7 @@ server.registerTool(
     const convId = resolveConversationId(args.conversationId, extra);
     const runs = getConversationRuns(store, convId);
     const latest = runs.length > 0 ? runs[runs.length - 1] : void 0;
-    const existingIdx = args.runId ? runs.findIndex((r2) => r2.runId === args.runId) : latest && latest.status !== "completed" ? runs.length - 1 : -1;
+    const existingIdx = args.runId ? runs.findIndex((r2) => r2.runId === args.runId) : latest && !isFinished(latest.status) ? runs.length - 1 : -1;
     const existing = existingIdx >= 0 ? runs[existingIdx] : void 0;
     const runId = args.runId || existing?.runId || `run-${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}-${runs.length + 1}`;
     const keptFlow = args.preserveFlow && existing ? [...existing.flow] : [];
@@ -29380,7 +29402,8 @@ server.registerTool(
       domain: args.domain,
       goal: args.goal,
       briefSummary: args.briefSummary,
-      status: args.status,
+      status: existing?.status === "paused" ? "paused" : args.status,
+      pausedFrom: existing?.status === "paused" ? args.status : void 0,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
       waves: args.waves.map((w2) => ({
         wave: w2.wave,
@@ -29431,7 +29454,7 @@ server.registerTool(
       content: [
         {
           type: "text",
-          text: `Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).`
+          text: `${controlNotice(run)}Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).`
         }
       ],
       structuredContent: payload
@@ -29466,6 +29489,17 @@ server.registerTool(
       return {
         isError: true,
         content: [{ type: "text", text: "No active tech-team plan found for this conversation. Call set_plan first." }]
+      };
+    }
+    if (args.status === "running" && isUserControlled(run.status)) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: `${controlNotice(run)}Not started: ${args.taskId} can't move to running while the run is ${run.status}.`
+          }
+        ]
       };
     }
     let updatedTask;
@@ -29580,9 +29614,7 @@ server.registerTool(
         active: false
       });
     }
-    if (args.runStatus !== void 0) {
-      run.status = args.runStatus;
-    }
+    if (args.runStatus !== void 0) applyLeadStatus(run, args.runStatus);
     run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     store.activeConversationId = convId;
     writeStore(store);
@@ -29591,7 +29623,7 @@ server.registerTool(
       content: [
         {
           type: "text",
-          text: `Updated ${updatedTask.id} (${updatedTask.title}) -> ${updatedTask.status}. Run status: ${run.status}. Flow events: ${run.flow.length}.`
+          text: `${controlNotice(run)}Updated ${updatedTask.id} (${updatedTask.title}) -> ${updatedTask.status}. Run status: ${run.status}. Flow events: ${run.flow.length}.`
         }
       ],
       structuredContent: payload
@@ -29644,7 +29676,7 @@ server.registerTool(
         artifacts: [],
         active: false
       });
-      run.status = args.outcome === "blocked" ? "blocked" : "completed";
+      if (run.status !== "cancelled") run.status = args.outcome === "blocked" ? "blocked" : "completed";
       run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       writeStore(store);
     }
@@ -29731,6 +29763,79 @@ K3(
     return {
       content: [{ type: "text", text: `Saved memory/${args.target}.md cleanly.` }],
       structuredContent: payload
+    };
+  }
+);
+K3(
+  server,
+  "control_run",
+  {
+    title: "Pause, Resume or Cancel a Tech Team Run",
+    description: "Pause, resume or cancel the current tech-team run when the USER asks (tracker buttons, or the user saying so in chat). Never call this on your own initiative. While paused or cancelled, new running tasks are refused and every tracker reply starts with a notice.",
+    inputSchema: {
+      conversationId: external_exports.string().optional(),
+      runId: external_exports.string().optional(),
+      action: external_exports.enum(["pause", "resume", "cancel"]),
+      note: external_exports.string().optional().describe("Optional reason, shown in the tracker's activity.")
+    },
+    _meta: {
+      ui: {
+        visibility: ["app", "model"]
+      }
+    }
+  },
+  async (args, extra) => {
+    const store = readStore();
+    const convId = resolveConversationId(args.conversationId, extra);
+    const run = getRun(store, convId, args.runId);
+    if (!run) {
+      return { isError: true, content: [{ type: "text", text: "No tech-team run found for this conversation." }] };
+    }
+    const fail = (text) => ({
+      isError: true,
+      content: [{ type: "text", text }],
+      structuredContent: buildDashboardPayload(void 0, convId, false, run.runId)
+    });
+    let label = "";
+    if (args.action === "pause") {
+      if (!["planning", "executing", "reviewing"].includes(run.status)) {
+        return fail(`Can't pause a run that is ${run.status}.`);
+      }
+      run.pausedFrom = run.status;
+      run.status = "paused";
+      label = "Paused by you";
+    } else if (args.action === "resume") {
+      if (run.status !== "paused") return fail(`Can't resume a run that is ${run.status}.`);
+      run.status = run.pausedFrom ?? "executing";
+      run.pausedFrom = void 0;
+      label = "Resumed by you";
+    } else {
+      if (isFinished(run.status) || run.status === "blocked") {
+        return fail(`Can't cancel a run that is ${run.status}.`);
+      }
+      run.status = "cancelled";
+      run.pausedFrom = void 0;
+      for (const w2 of run.waves) {
+        for (const t of w2.tasks) if (t.status === "pending") t.status = "skipped";
+      }
+      for (const f2 of run.flow) f2.active = false;
+      label = "Cancelled by you";
+    }
+    appendFlow(run, {
+      from: "user",
+      to: "lead",
+      kind: "control",
+      label,
+      summary: args.note ? `${label}: ${args.note}` : `${label}.`,
+      artifacts: [],
+      active: args.action !== "cancel"
+    });
+    run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    store.activeConversationId = convId;
+    writeStore(store);
+    return {
+      content: [{ type: "text", text: `${controlNotice(run)}${label}. Run "${run.title}" is now ${run.status}.` }],
+      structuredContent: buildDashboardPayload(void 0, convId, false, run.runId)
     };
   }
 );
