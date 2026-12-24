@@ -4,8 +4,8 @@
 [![License: MIT](https://img.shields.io/github/license/dotdevkartik/tech-team-antigravity-plugin)](LICENSE)
 
 An on-demand team of AI specialists for [Google Antigravity](https://antigravity.google).
-Ask for **Tech Team** and your chat becomes the **Lead**: it sends discovery to a Scout,
-plans the work, waits for your approval, runs specialists in parallel, and has a Critic
+Ask for **Tech Team** and your chat becomes the **Lead**: it picks a team that fits the job,
+plans the work, waits for your approval, puts the specialists to work, and has a Critic
 check every result before you get it. A live side-pane tracker shows the plan and every
 handoff as it happens.
 
@@ -21,7 +21,7 @@ Use it for software engineering, UI work, research, writing and analysis.
 ## Features
 
 - **A team sized to the job:** a small job gets one builder and a Critic. Scout, Architect, Designer and parallel builders join only when the work needs them.
-- **You approve the plan first:** nothing is built until you approve, in chat or with one click in the tracker.
+- **You approve the plan first:** nothing is built until you approve, in chat or with one click in the tracker. New or changed tasks added during a run need your approval too.
 - **Parallel waves:** independent tasks run at the same time, each with its own files, so workers never edit the same file.
 - **Critic review:** every deliverable is checked against the plan's acceptance criteria. Fixes go back to the same specialist, at most two rounds, then it asks you.
 - **Model tiering:** fast models for routine work, stronger ones for design, hard problems and review. You can change any task's model before approving.
@@ -42,10 +42,10 @@ Use it for software engineering, UI work, research, writing and analysis.
 
 ## The team
 
-| Member | Does | Default tier | Steps up to |
+| Member | Does | Default tier | Uses instead |
 | :--- | :--- | :--- | :--- |
 | **Lead** | Coordinates the run (your main chat) | Your chat model | — |
-| **Scout** | Read-only discovery and research | fast | light for large codebases |
+| **Scout** *(optional)* | Read-only discovery and research | fast | light for large codebases |
 | **Architect** *(optional)* | System design and work breakdown | strong | max for high-stakes design |
 | **Designer** *(optional)* | UI/UX flows, layout, tokens, accessibility | strong | standard for small tweaks |
 | **Engineer** | Code, scripts, data analysis, tests | standard | strong for complex work, rework or a second Critic bounce |
@@ -109,7 +109,7 @@ mkdir -p ~/.gemini/config/plugins && unzip -o /tmp/tech-team.zip -d ~/.gemini/co
 
 Prefer clicking? Download **tech-team.zip** from the [latest release](https://github.com/dotdevkartik/tech-team-antigravity-plugin/releases/latest) and extract it into your plugins folder (`%USERPROFILE%\.gemini\config\plugins` on Windows, `~/.gemini/config/plugins` on macOS/Linux), so you end up with a `plugins/tech-team/` folder.
 
-**To update,** run the same commands again.
+**To update,** run the same commands again. This replaces any changes you made to the plugin's files (see [Customizing](#customizing)).
 
 ### Option 2: Clone with Git (easy updates)
 
@@ -141,9 +141,18 @@ Ask for the team by name in any chat:
 
 Tech Team only starts when you ask for it. Simple questions and everyday chat aren't affected.
 
+**Choose the team yourself** by saying so, for example *"include a Designer"* or *"skip the Scout"*. You can also use **Request Changes** on the plan before you approve it.
+
+**To use fewer tokens:**
+
+- Start each job in a new chat. Every step re-sends the conversation so far, so a long chat makes the whole run cost more.
+- Leave Antigravity's own Plan mode off. You approve the plan in the tracker anyway, and Plan mode makes the Lead write it out again.
+
+Open the project you want the files in before you start: the team builds in the folder that's open.
+
 ## Memory and retros
 
-The team keeps three files in Antigravity's plugin data folder (`~/.gemini/antigravity/plugin_data/tech-team/memory/`). They stay there when you update or reinstall the plugin.
+The team keeps three files in Antigravity's plugin data folder (`~/.gemini/antigravity/plugin_data/tech-team/memory/`). They stay there when you update or reinstall the plugin. On first start, `preferences.md` and `lessons.md` are created from the templates in this repository's `memory/` folder.
 
 | File | Holds |
 | :--- | :--- |
@@ -151,11 +160,11 @@ The team keeps three files in Antigravity's plugin data folder (`~/.gemini/antig
 | `lessons.md` | Lessons from past runs. The Lead suggests at most two after a run and saves them only if you agree. |
 | `run-log.jsonl` | One line per run: tasks, models used, Critic rounds, escalations, token use and the outcome. |
 
+When the team saves `preferences.md` or `lessons.md`, the previous version goes into a `backups/` folder next to it. The last 10 versions of each are kept.
+
 Token use is read from Antigravity's own transcripts on your computer: only the counts are stored, and nothing is sent anywhere. That format isn't documented, so if it changes, runs are logged without it.
 
-On first start these are created from the templates in this repository's `memory/` folder.
-
-**Retros:** ask for a *tech-team retro* and the team reviews the run log for patterns, such as which tasks keep failing review or which models are over- or under-powered. It then proposes numbered changes to prompts, model choices and lessons. Nothing changes until you approve.
+**Retros:** ask for a *tech-team retro* and the team reviews the run log for patterns, such as which tasks keep failing review which models are over- or under-powered, or what uses the most tokens. It then proposes numbered changes to prompts, model choices and lessons. Nothing changes until you approve.
 
 ## Customizing
 
@@ -166,6 +175,8 @@ On first start these are created from the templates in this repository's `memory
 | A specialist's behavior or tools | `agents/<role>.md`; its `tools:` line sets what it can do |
 | Your standing preferences | `preferences.md` in the memory folder |
 
+> **Updates replace the plugin's files.** Before updating, keep a copy of any changes you made to `models.json`, `agents/` or `skills/`, then add them back. With a Git clone, `git pull` may stop until you commit or stash them. Your preferences, lessons and run log are never touched.
+
 ## Development
 
 To work on the plugin, clone it anywhere. To try your changes, close Antigravity and, on Windows, run:
@@ -174,7 +185,7 @@ To work on the plugin, clone it anywhere. To try your changes, close Antigravity
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
-It builds the tracker and copies the plugin into Antigravity's plugins folder; run it again after each change. Any `tech-team` folder it didn't create is moved to `%USERPROFILE%\.gemini\plugin-backups\` first. On macOS/Linux, run `npm ci && npm run build` in `mcp/`, then copy the plugin over, for example with `rsync -a --delete --exclude .git --exclude node_modules --exclude docs --exclude scripts ./ ~/.gemini/config/plugins/tech-team/`.
+It builds the tracker and copies the plugin into Antigravity's plugins folder; run it again after each change. Any `tech-team` folder it didn't create is moved to `%USERPROFILE%\.gemini\plugin-backups\` first. On macOS/Linux, run `npm ci && npm run build` in `mcp/`, then copy the plugin over, for example with `rsync -a --delete --exclude .git --exclude node_modules --exclude docs --exclude scripts --exclude mcp/test ./ ~/.gemini/config/plugins/tech-team/`.
 
 Install a real folder, not a symlink or junction: the Antigravity app doesn't list linked plugin folders.
 
@@ -187,7 +198,7 @@ plugin.json            plugin manifest
 models.json            model tiers (the only place model names are set)
 mcp_config.json        starts the tracker's MCP server
 skills/tech-team/      the Lead's orchestration instructions
-skills/tech-team-retro/the retrospective
+skills/tech-team-retro/ the retrospective
 agents/                specialist prompts and tool lists
 memory/                templates for preferences.md and lessons.md
 mcp/src/server.ts      MCP server: tracker state, plan, handoffs, memory tools
@@ -199,7 +210,7 @@ mcp/dist/              built tracker server and UI (committed)
 scripts/install.ps1    Windows build-and-install script for development
 ```
 
-The MCP server gives the Lead these tools: `open_dashboard`, `record_handoff`, `set_plan`, `update_task`, `log_run`, `get_memory` and `save_memory`. Two more, `app_update_plan_draft` and `app_refresh_state`, are used only by the tracker UI.
+The MCP server gives the Lead these tools: `open_dashboard`, `record_handoff`, `set_plan`, `update_task`, `control_run` (approve, pause, resume or cancel, when you ask for it in chat), `log_run`, `get_memory` and `save_memory`. Two more, `app_update_plan_draft` and `app_refresh_state`, are used only by the tracker UI.
 
 ## License
 
