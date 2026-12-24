@@ -29471,7 +29471,7 @@ var TaskInputSchema = external_exports.object({
   status: external_exports.enum(["pending", "done"]).default("pending").describe('"done" only for work finished while planning.')
 });
 var WaveInputSchema = external_exports.object({
-  wave: external_exports.number().int().min(1),
+  wave: external_exports.number().int().min(1).optional().describe("Defaults to the position in the list."),
   name: external_exports.string(),
   tasks: external_exports.array(TaskInputSchema)
 });
@@ -29552,7 +29552,7 @@ server.registerTool(
   "set_plan",
   {
     title: "Set Tech Team Plan",
-    description: 'Publish or change the plan. Starts the run if needed, shows the plan for approval and writes plan.md to runDir. waves example: [{"wave":1,"name":"Build","tasks":[{"id":"T1","title":"...","owner":"engineer","model":"standard","ownership":"...","acceptance":"..."}]}]',
+    description: 'Publish or change the plan. Starts the run if needed, shows the plan for approval and writes plan.md to runDir. waves example: [{"name":"Build","tasks":[{"id":"T1","title":"...","owner":"engineer","model":"standard","ownership":"...","acceptance":"..."}]}]',
     inputSchema: {
       conversationId: external_exports.string().optional(),
       runId: external_exports.string().optional(),
@@ -29581,8 +29581,8 @@ server.registerTool(
     const keptFlow = args.preserveFlow && existing ? [...existing.flow] : [];
     const previousTasks = existing?.waves.flatMap((w2) => w2.tasks) ?? [];
     let hasNewWork = false;
-    const waves = args.waves.map((w2) => ({
-      wave: w2.wave,
+    const waves = args.waves.map((w2, i) => ({
+      wave: w2.wave ?? i + 1,
       name: w2.name,
       tasks: w2.tasks.map((t) => {
         const next = {

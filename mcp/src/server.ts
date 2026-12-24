@@ -946,7 +946,7 @@ const TaskInputSchema = z.object({
 });
 
 const WaveInputSchema = z.object({
-  wave: z.number().int().min(1),
+  wave: z.number().int().min(1).optional().describe('Defaults to the position in the list.'),
   name: z.string(),
   tasks: z.array(TaskInputSchema),
 });
@@ -1049,7 +1049,7 @@ server.registerTool(
   {
     title: 'Set Tech Team Plan',
     description:
-      'Publish or change the plan. Starts the run if needed, shows the plan for approval and writes plan.md to runDir. waves example: [{"wave":1,"name":"Build","tasks":[{"id":"T1","title":"...","owner":"engineer","model":"standard","ownership":"...","acceptance":"..."}]}]',
+      'Publish or change the plan. Starts the run if needed, shows the plan for approval and writes plan.md to runDir. waves example: [{"name":"Build","tasks":[{"id":"T1","title":"...","owner":"engineer","model":"standard","ownership":"...","acceptance":"..."}]}]',
     inputSchema: {
       conversationId: z.string().optional(),
       runId: z.string().optional(),
@@ -1091,8 +1091,8 @@ server.registerTool(
     const keptFlow = args.preserveFlow && existing ? [...existing.flow] : [];
     const previousTasks = existing?.waves.flatMap((w) => w.tasks) ?? [];
     let hasNewWork = false;
-    const waves: WaveItem[] = args.waves.map((w) => ({
-      wave: w.wave,
+    const waves: WaveItem[] = args.waves.map((w, i) => ({
+      wave: w.wave ?? i + 1,
       name: w.name,
       tasks: w.tasks.map((t) => {
         const next: TaskItem = {

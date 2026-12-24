@@ -256,6 +256,13 @@ test('set_plan alone starts the run and writes plan.md', async () => {
   assert.match(fs.readFileSync(file, 'utf8'), /T1: Build it \(switched off by the user/);
 });
 
+test('waves without a number are numbered by position', async () => {
+  const call = chat();
+  const r = await call('set_plan', { ...plan('r1'), waves: [{ name: 'Build', tasks: [T1] }, { name: 'Check', tasks: [T2] }] });
+  assert.equal(r.error, false, r.text);
+  assert.deepEqual(r.run.waves.map((w) => w.wave), [1, 2]);
+});
+
 test('plan.md is only written to a folder named after the run', async () => {
   const call = chat();
   const elsewhere = path.join(tmp, 'project');
