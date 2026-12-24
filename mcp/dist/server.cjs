@@ -28915,8 +28915,53 @@ function controlNotice(run) {
   return "";
 }
 function applyLeadStatus(run, status) {
+  if (needsApproval(run) && isWorkStatus(status)) return;
   if (run.status === "paused") run.pausedFrom = status;
   else if (run.status !== "cancelled") run.status = status;
+}
+function isWorkStatus(status) {
+  return status === "executing" || status === "reviewing" || status === "completed";
+}
+function needsApproval(run) {
+  return run.waves.length > 0 && !run.approvedAt;
+}
+function approveRun(run, note) {
+  if (run.approvedAt && (run.status === "executing" || run.status === "reviewing")) return null;
+  if (run.waves.length === 0) return "There's no plan to approve yet.";
+  if (run.status !== "awaiting_approval" && run.status !== "planning") {
+    return `Can't approve a run that is ${run.status}.`;
+  }
+  run.approvedAt = (/* @__PURE__ */ new Date()).toISOString();
+  run.status = "executing";
+  appendFlow(run, {
+    from: "user",
+    to: "lead",
+    kind: "plan_gate",
+    label: "Plan Approved",
+    summary: note ? `Approved with note: ${note}` : "User approved wave plan and model selections.",
+    artifacts: ["plan.md"],
+    active: true
+  });
+  return null;
+}
+function isSameTask(a, b) {
+  const norm = (t) => t.trim().toLowerCase().replace(/\s+/g, " ");
+  return a.id === b.id && a.owner === b.owner && norm(a.title) === norm(b.title);
+}
+function carryProgress(previous, next) {
+  if (!previous) return next;
+  if (previous.enabled === false) return { ...next, enabled: false, status: "skipped" };
+  if (next.status !== "pending" || previous.status === "pending") return next;
+  return {
+    ...next,
+    status: previous.status,
+    inputsPassed: next.inputsPassed ?? previous.inputsPassed,
+    handoffSummary: next.handoffSummary ?? previous.handoffSummary,
+    filesTouched: next.filesTouched ?? previous.filesTouched,
+    reviewRounds: next.reviewRounds || previous.reviewRounds,
+    escalated: next.escalated || previous.escalated,
+    note: next.note ?? previous.note
+  };
 }
 function readTextSafe(filePath, fallback = "") {
   try {
@@ -28926,6 +28971,8 @@ function readTextSafe(filePath, fallback = "") {
   }
 }
 function normalizeRun(raw, fallbackConvId) {
+  const legacyApproved = raw.status && !["idle", "planning", "awaiting_approval"].includes(raw.status);
+  const legacyApprovedAt = legacyApproved ? raw.updatedAt || (/* @__PURE__ */ new Date()).toISOString() : null;
   return {
     runId: raw.runId || `run-${Date.now()}`,
     conversationId: raw.conversationId || fallbackConvId,
@@ -28935,6 +28982,7 @@ function normalizeRun(raw, fallbackConvId) {
     briefSummary: raw.briefSummary,
     status: raw.status || "idle",
     pausedFrom: raw.pausedFrom,
+    approvedAt: raw.approvedAt === void 0 ? legacyApprovedAt : raw.approvedAt,
     updatedAt: raw.updatedAt || (/* @__PURE__ */ new Date()).toISOString(),
     userNote: raw.userNote,
     waves: Array.isArray(raw.waves) ? raw.waves : [],
@@ -28998,12 +29046,15 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function writeStore(store) {
-  import_node_fs.default.mkdirSync(import_node_path.default.dirname(stateFile), { recursive: true });
-  const tmpFile = `${stateFile}.${process.pid}.tmp`;
-  import_node_fs.default.writeFileSync(tmpFile, JSON.stringify(store, null, 2), "utf8");
+  writeFileAtomic(stateFile, JSON.stringify(store, null, 2));
+}
+function writeFileAtomic(targetFile, content) {
+  import_node_fs.default.mkdirSync(import_node_path.default.dirname(targetFile), { recursive: true });
+  const tmpFile = `${targetFile}.${process.pid}.tmp`;
+  import_node_fs.default.writeFileSync(tmpFile, content, "utf8");
   for (let attempt = 0; ; attempt++) {
     try {
-      import_node_fs.default.renameSync(tmpFile, stateFile);
+      import_node_fs.default.renameSync(tmpFile, targetFile);
       return;
     } catch (err) {
       const code = err.code;
@@ -29051,6 +29102,13 @@ function getRun(store, conversationId, runId) {
   }
   return runs[runs.length - 1];
 }
+function getRunToChange(store, conversationId, runId) {
+  const runs = getConversationRuns(store, conversationId);
+  if (runs.length === 0) return "No tech-team run found for this conversation. Call set_plan first.";
+  if (!runId) return runs[runs.length - 1];
+  return runs.find((r2) => r2.runId === runId) ?? `Nothing changed: no run "${runId}" in this conversation. The latest run is "${runs[runs.length - 1].runId}".`;
+}
+var errorReply = (text) => ({ isError: true, content: [{ type: "text", text }] });
 function pushRun(store, convId, run) {
   const list = store.runsByConversation[convId] ?? [];
   list.push(run);
@@ -29067,7 +29125,7 @@ function appendFlow(run, event) {
       }
     }
   }
-  const seq = run.flow.length + 1;
+  const seq = (run.flow[run.flow.length - 1]?.seq ?? 0) + 1;
   const item = {
     id: `ev-${seq}`,
     seq,
@@ -29141,6 +29199,31 @@ function readRunLog() {
     }
   }
   return entries;
+}
+function saveRunLogEntry(entry) {
+  const isSameRun = (line) => {
+    try {
+      const e = JSON.parse(line);
+      return e.runId === entry.runId && (!e.conversationId || e.conversationId === entry.conversationId);
+    } catch {
+      return false;
+    }
+  };
+  const lines = readTextSafe(runLogFile).split(/\r?\n/).filter((l) => l.trim());
+  writeFileAtomic(runLogFile, [...lines.filter((l) => !isSameRun(l)), JSON.stringify(entry)].join("\n") + "\n");
+}
+var MAX_MEMORY_BACKUPS = 10;
+function backupMemoryFile(file2) {
+  if (!import_node_fs.default.existsSync(file2)) return;
+  const dir = import_node_path.default.join(memoryDir, "backups");
+  import_node_fs.default.mkdirSync(dir, { recursive: true });
+  const name = import_node_path.default.basename(file2, ".md");
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+  let backup = import_node_path.default.join(dir, `${name}-${stamp}.md`);
+  for (let n = 1; import_node_fs.default.existsSync(backup); n++) backup = import_node_path.default.join(dir, `${name}-${stamp}-${n}.md`);
+  import_node_fs.default.copyFileSync(file2, backup);
+  const old = import_node_fs.default.readdirSync(dir).filter((f2) => f2.startsWith(`${name}-`)).sort().slice(0, -MAX_MEMORY_BACKUPS);
+  for (const f2 of old) import_node_fs.default.unlinkSync(import_node_path.default.join(dir, f2));
 }
 function computeStats(entries) {
   const totalRuns = entries.length;
@@ -29357,7 +29440,7 @@ server.registerTool(
     run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     store.activeConversationId = convId;
     writeStore(store);
-    const payload = buildDashboardPayload("flow", convId);
+    const payload = buildDashboardPayload("flow", convId, false, run.runId);
     return {
       content: [
         {
@@ -29394,7 +29477,30 @@ server.registerTool(
     const existingIdx = args.runId ? runs.findIndex((r2) => r2.runId === args.runId) : latest && !isFinished(latest.status) ? runs.length - 1 : -1;
     const existing = existingIdx >= 0 ? runs[existingIdx] : void 0;
     const runId = args.runId || existing?.runId || `run-${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}-${runs.length + 1}`;
+    if (existing?.status === "cancelled") {
+      return errorReply(`${controlNotice(existing)}Plan not saved: "${runId}" was cancelled. Use a new run id for new work.`);
+    }
     const keptFlow = args.preserveFlow && existing ? [...existing.flow] : [];
+    const previousTasks = existing?.waves.flatMap((w2) => w2.tasks) ?? [];
+    let hasNewWork = false;
+    const waves = args.waves.map((w2) => ({
+      wave: w2.wave,
+      name: w2.name,
+      tasks: w2.tasks.map((t) => {
+        const next = {
+          ...t,
+          model: resolveModel(t.model),
+          enabled: t.enabled ?? true,
+          reviewRounds: t.reviewRounds ?? 0,
+          escalated: t.escalated ?? false
+        };
+        const previous = previousTasks.find((p2) => isSameTask(p2, next));
+        if (!previous) hasNewWork = true;
+        return carryProgress(previous, next);
+      })
+    }));
+    const approvedAt = existing?.approvedAt && args.status !== "awaiting_approval" && !hasNewWork ? existing.approvedAt : null;
+    const planStatus = waves.length > 0 && !approvedAt && isWorkStatus(args.status) ? "awaiting_approval" : args.status;
     const run = {
       runId,
       conversationId: convId,
@@ -29402,36 +29508,15 @@ server.registerTool(
       domain: args.domain,
       goal: args.goal,
       briefSummary: args.briefSummary,
-      status: existing?.status === "paused" ? "paused" : args.status,
-      pausedFrom: existing?.status === "paused" ? args.status : void 0,
+      status: existing?.status === "paused" ? "paused" : planStatus,
+      pausedFrom: existing?.status === "paused" ? planStatus : void 0,
+      approvedAt,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      waves: args.waves.map((w2) => ({
-        wave: w2.wave,
-        name: w2.name,
-        tasks: w2.tasks.map((t) => ({
-          ...t,
-          model: resolveModel(t.model),
-          enabled: t.enabled ?? true,
-          reviewRounds: t.reviewRounds ?? 0,
-          escalated: t.escalated ?? false
-        }))
-      })),
+      waves,
       flow: keptFlow
     };
-    if (args.briefSummary && !run.flow.some((f2) => f2.from === "scout" && f2.to === "lead")) {
-      appendFlow(run, {
-        from: "scout",
-        to: "lead",
-        kind: "artifact",
-        label: "Scout delivered brief.md",
-        summary: args.briefSummary,
-        artifacts: ["brief.md"],
-        model: resolveModel("fast"),
-        active: false
-      });
-    }
     const totalTasks = run.waves.reduce((sum, w2) => sum + w2.tasks.length, 0);
-    if (args.status === "awaiting_approval") {
+    if (planStatus === "awaiting_approval") {
       appendFlow(run, {
         from: "lead",
         to: "user",
@@ -29449,12 +29534,12 @@ server.registerTool(
     }
     store.activeConversationId = convId;
     writeStore(store);
-    const payload = buildDashboardPayload(args.status === "awaiting_approval" ? "plan" : "flow", convId, false, run.runId);
+    const payload = buildDashboardPayload(planStatus === "awaiting_approval" ? "plan" : "flow", convId, false, run.runId);
     return {
       content: [
         {
           type: "text",
-          text: `${controlNotice(run)}Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).`
+          text: `${controlNotice(run)}Plan published to Tech Team tracker: "${run.title}" (${run.waves.length} wave(s), ${totalTasks} task(s), status: ${run.status}).${planStatus !== args.status ? " This plan has work the user has not approved: wait for their approval before starting tasks." : ""}`
         }
       ],
       structuredContent: payload
@@ -29468,6 +29553,7 @@ server.registerTool(
     description: "Update a task status/handoff on the live Tech Team tracker and automatically record its information-flow transition.",
     inputSchema: {
       conversationId: external_exports.string().optional(),
+      runId: external_exports.string().optional().describe("The run this task belongs to. Always pass it: task ids repeat between runs."),
       taskId: external_exports.string(),
       status: external_exports.enum(["pending", "running", "in_review", "done", "blocked", "skipped"]).optional(),
       model: external_exports.string().optional().describe("Model name, or a tier from models.json (fast, light, standard, strong, max)."),
@@ -29484,13 +29570,16 @@ server.registerTool(
   async (args, extra) => {
     const store = readStore();
     const convId = resolveConversationId(args.conversationId, extra);
-    const run = getRun(store, convId);
-    if (!run) {
-      return {
-        isError: true,
-        content: [{ type: "text", text: "No active tech-team plan found for this conversation. Call set_plan first." }]
-      };
+    const candidates = getConversationRuns(store, convId).filter(
+      (r2) => r2.waves.some((w2) => w2.tasks.some((t) => t.id === args.taskId))
+    );
+    if (!args.runId && candidates.length > 1) {
+      return errorReply(
+        `Nothing changed: ${candidates.length} runs in this conversation have a task "${args.taskId}". Pass runId (${candidates.map((r2) => `"${r2.runId}"`).join(", ")}).`
+      );
     }
+    const run = getRunToChange(store, convId, args.runId ?? candidates[0]?.runId);
+    if (typeof run === "string") return errorReply(run);
     if (args.status === "running" && isUserControlled(run.status)) {
       return {
         isError: true,
@@ -29501,6 +29590,18 @@ server.registerTool(
           }
         ]
       };
+    }
+    const isProgress = args.status === "running" || args.status === "in_review" || args.status === "done";
+    if (isProgress && needsApproval(run)) {
+      return errorReply(
+        `${controlNotice(run)}Not changed: the user hasn't approved this plan yet, so ${args.taskId} can't start. Wait for their approval. If they already approved it in chat, call control_run with action "approve" first.`
+      );
+    }
+    if (isProgress && candidates.length > 0) {
+      const target = run.waves.flatMap((w2) => w2.tasks).find((t) => t.id === args.taskId);
+      if (target?.enabled === false) {
+        return errorReply(`${controlNotice(run)}Not changed: the user switched ${args.taskId} off in the plan. Leave it out.`);
+      }
     }
     let updatedTask;
     let waveNum = 1;
@@ -29534,7 +29635,20 @@ server.registerTool(
       };
     }
     const nextRounds = updatedTask.reviewRounds ?? 0;
-    if (args.escalated && args.status === "running") {
+    if (updatedTask.owner === "critic" && args.status === "running" && (args.escalated || nextRounds > prevRounds)) {
+      appendFlow(run, {
+        from: "lead",
+        to: "critic",
+        kind: "dispatch",
+        label: `Re-check ${updatedTask.id} (R${nextRounds})`,
+        summary: args.handoffSummary || args.note || `Lead asked Critic to verify the fixes (${updatedTask.title}).`,
+        artifacts: args.inputsPassed ?? updatedTask.inputsPassed ?? [],
+        model: updatedTask.model,
+        taskId: updatedTask.id,
+        wave: waveNum,
+        active: true
+      });
+    } else if (args.escalated && args.status === "running") {
       appendFlow(run, {
         from: "critic",
         to: updatedTask.owner,
@@ -29573,7 +29687,7 @@ server.registerTool(
         wave: waveNum,
         active: true
       });
-    } else if (args.status === "in_review" && prevStatus !== "in_review") {
+    } else if (args.status === "in_review" && prevStatus !== "in_review" && updatedTask.owner !== "critic") {
       appendFlow(run, {
         from: updatedTask.owner,
         to: "critic",
@@ -29618,7 +29732,7 @@ server.registerTool(
     run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     store.activeConversationId = convId;
     writeStore(store);
-    const payload = buildDashboardPayload("flow", convId);
+    const payload = buildDashboardPayload("flow", convId, false, run.runId);
     return {
       content: [
         {
@@ -29651,10 +29765,14 @@ server.registerTool(
   async (args, extra) => {
     const store = readStore();
     const convId = resolveConversationId(args.conversationId, extra);
-    const run = getRun(store, convId, args.runId);
+    const hasRuns = getConversationRuns(store, convId).length > 0;
+    const target = hasRuns ? getRunToChange(store, convId, args.runId) : null;
+    if (typeof target === "string") return errorReply(target);
+    const run = target;
     const entry = {
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
       runId: args.runId || run?.runId || `run-${Date.now()}`,
+      conversationId: convId,
       title: args.title,
       domain: args.domain,
       tasksCount: args.tasksCount,
@@ -29664,8 +29782,8 @@ server.registerTool(
       outcome: args.outcome,
       lessonsNoted: args.lessonsNoted ?? []
     };
-    import_node_fs.default.appendFileSync(runLogFile, JSON.stringify(entry) + "\n", "utf8");
-    if (run && (!args.runId || run.runId === args.runId)) {
+    saveRunLogEntry(entry);
+    if (run) {
       for (const f2 of run.flow) f2.active = false;
       appendFlow(run, {
         from: "lead",
@@ -29680,7 +29798,7 @@ server.registerTool(
       run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       writeStore(store);
     }
-    const payload = buildDashboardPayload("flow", convId);
+    const payload = buildDashboardPayload("flow", convId, false, run?.runId);
     return {
       content: [
         {
@@ -29744,7 +29862,7 @@ K3(
   "save_memory",
   {
     title: "Save Tech Team Memory",
-    description: "Save updated content to persistent tech-team memory (preferences.md or lessons.md).",
+    description: "Replace a persistent tech-team memory file (preferences.md or lessons.md) with the whole updated content. The previous version is kept in memory/backups/.",
     inputSchema: {
       target: external_exports.enum(["preferences", "lessons"]),
       content: external_exports.string()
@@ -29757,11 +29875,17 @@ K3(
   },
   async (args, extra) => {
     const targetFile = args.target === "preferences" ? preferencesFile : lessonsFile;
-    import_node_fs.default.writeFileSync(targetFile, args.content, "utf8");
+    if (!args.content.trim()) {
+      return errorReply(`Not saved: the new ${args.target}.md is empty. Send the whole file, including what should stay.`);
+    }
+    if (args.content !== readTextSafe(targetFile)) {
+      backupMemoryFile(targetFile);
+      writeFileAtomic(targetFile, args.content);
+    }
     const convId = resolveConversationId(void 0, extra);
     const payload = buildDashboardPayload("memory", convId);
     return {
-      content: [{ type: "text", text: `Saved memory/${args.target}.md cleanly.` }],
+      content: [{ type: "text", text: `Saved memory/${args.target}.md. The previous version is in memory/backups/.` }],
       structuredContent: payload
     };
   }
@@ -29770,12 +29894,12 @@ K3(
   server,
   "control_run",
   {
-    title: "Pause, Resume or Cancel a Tech Team Run",
-    description: "Pause, resume or cancel the current tech-team run when the USER asks (tracker buttons, or the user saying so in chat). Never call this on your own initiative. While paused or cancelled, new running tasks are refused and every tracker reply starts with a notice.",
+    title: "Approve, Pause, Resume or Cancel a Tech Team Run",
+    description: "Record the USER's decision on a tech-team run: approve its plan, or pause, resume or cancel it (tracker buttons, or the user saying so in chat). Never call this on your own initiative. While paused or cancelled, new running tasks are refused and every tracker reply starts with a notice.",
     inputSchema: {
       conversationId: external_exports.string().optional(),
       runId: external_exports.string().optional(),
-      action: external_exports.enum(["pause", "resume", "cancel"]),
+      action: external_exports.enum(["approve", "pause", "resume", "cancel"]),
       note: external_exports.string().optional().describe("Optional reason, shown in the tracker's activity.")
     },
     _meta: {
@@ -29787,15 +29911,23 @@ K3(
   async (args, extra) => {
     const store = readStore();
     const convId = resolveConversationId(args.conversationId, extra);
-    const run = getRun(store, convId, args.runId);
-    if (!run) {
-      return { isError: true, content: [{ type: "text", text: "No tech-team run found for this conversation." }] };
-    }
+    const run = getRunToChange(store, convId, args.runId);
+    if (typeof run === "string") return errorReply(run);
     const fail = (text) => ({
       isError: true,
       content: [{ type: "text", text }],
       structuredContent: buildDashboardPayload(void 0, convId, false, run.runId)
     });
+    if (args.action === "approve") {
+      const problem = approveRun(run, args.note);
+      if (problem) return fail(`${controlNotice(run)}${problem}`);
+      run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      writeStore(store);
+      return {
+        content: [{ type: "text", text: `Plan approved. Run "${run.title}" is now ${run.status}.` }],
+        structuredContent: buildDashboardPayload("flow", convId, false, run.runId)
+      };
+    }
     let label = "";
     if (args.action === "pause") {
       if (!["planning", "executing", "reviewing"].includes(run.status)) {
@@ -29869,11 +30001,16 @@ K3(
   async (args, extra) => {
     const store = readStore();
     const convId = resolveConversationId(args.conversationId, extra);
-    const run = getRun(store, convId, args.runId);
-    if (!run) {
+    const run = getRunToChange(store, convId, args.runId);
+    if (typeof run === "string") return errorReply(run);
+    if (run.status !== "awaiting_approval" && run.status !== "planning") {
+      const alreadyApproved = Boolean(args.approve && run.approvedAt && !isFinished(run.status) && run.status !== "paused");
       return {
-        isError: true,
-        content: [{ type: "text", text: "No active plan to update for this conversation." }]
+        isError: !alreadyApproved,
+        content: [
+          { type: "text", text: alreadyApproved ? "Already approved." : `This plan can't be changed: the run is ${run.status}.` }
+        ],
+        structuredContent: buildDashboardPayload("flow", convId, false, run.runId)
       };
     }
     const patchMap = new Map(args.tasks.map((t) => [t.id, t]));
@@ -29893,16 +30030,8 @@ K3(
     }
     if (args.userNote !== void 0) run.userNote = args.userNote;
     if (args.approve) {
-      run.status = "executing";
-      appendFlow(run, {
-        from: "user",
-        to: "lead",
-        kind: "plan_gate",
-        label: "Plan Approved",
-        summary: args.userNote ? `Approved with note: ${args.userNote}` : "User approved wave plan and model selections.",
-        artifacts: ["plan.md"],
-        active: true
-      });
+      const problem = approveRun(run, args.userNote);
+      if (problem) return errorReply(problem);
     }
     run.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     writeStore(store);

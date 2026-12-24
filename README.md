@@ -175,7 +175,7 @@ It builds the tracker and copies the plugin into Antigravity's plugins folder; r
 
 Install a real folder, not a symlink or junction: the Antigravity app doesn't list linked plugin folders.
 
-The built files in `mcp/dist/` are committed so the plugin works straight from a clone. After changing anything in `mcp/src/`, run `npm run build` in `mcp/` and commit `mcp/dist/` too. To check the plugin, run `agy plugin validate . --strict`.
+The built files in `mcp/dist/` are committed so the plugin works straight from a clone. After changing anything in `mcp/src/`, run `npm test` in `mcp/` (it builds, then runs the server tests) and commit `mcp/dist/` too. To check the plugin, run `agy plugin validate . --strict`.
 
 ### Project layout
 
@@ -190,6 +190,7 @@ memory/                templates for preferences.md and lessons.md
 mcp/src/server.ts      MCP server: tracker state, plan, handoffs, memory tools
 mcp/src/ui.ts          tracker UI logic
 mcp/src/template.html  tracker UI markup and styles
+mcp/test/              server tests (npm test)
 mcp/build.mjs          builds mcp/dist/ (server.cjs and app.html)
 mcp/dist/              built tracker server and UI (committed)
 scripts/install.ps1    Windows build-and-install script for development

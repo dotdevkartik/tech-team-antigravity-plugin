@@ -40,5 +40,5 @@ Ask the user which numbered changes they approve (e.g., *"apply all"*, *"apply 1
 
 ### Step 4 — Apply Approved Upgrades & Verify
 1. Apply ONLY the approved edits to `agents/*.md`, `skills/tech-team/SKILL.md` and `models.json` (file edits under the plugin root; keep `models.json` valid JSON), and to `lessons.md` or `preferences.md` via `save_memory` with the whole updated file (keep `lessons.md` clean and compact).
-2. Refresh the dashboard memory view (`get_memory` / `open_dashboard(tab="memory")`) if the MCP server is active.
+2. Read the saved files back with `get_memory` to confirm the result (earlier versions are in the memory folder's `backups/`).
 3. Summarize the exact files updated with clickable links.

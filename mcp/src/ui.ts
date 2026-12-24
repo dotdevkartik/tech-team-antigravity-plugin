@@ -381,8 +381,9 @@ async function sendToCurrentChat(text: string) {
   }
 }
 
-async function persistDraft(approve = false, noteOverride?: string) {
-  if (!canCallTools || !state.run) return;
+/** Saves plan edits (and the approval). Returns false if the server refused or couldn't be reached. */
+async function persistDraft(approve = false, noteOverride?: string): Promise<boolean> {
+  if (!canCallTools || !state.run) return false;
   const tasks: Array<{ id: string; model: string; enabled: boolean }> = [];
   for (const w of state.run.waves) {
     for (const t of w.tasks) {
@@ -398,10 +399,17 @@ async function persistDraft(approve = false, noteOverride?: string) {
       name: 'app_update_plan_draft',
       arguments: { runId: state.run.runId, tasks, userNote, approve },
     });
-    const sc = (res as { structuredContent?: DashboardPayload })?.structuredContent;
-    if (sc) applyPayload(sc, false);
+    const { isError, structuredContent, content } = res as {
+      isError?: boolean;
+      structuredContent?: DashboardPayload;
+      content?: Array<{ text?: string }>;
+    };
+    if (structuredContent) applyPayload(structuredContent, false);
+    if (isError) showToast(content?.[0]?.text || 'Could not save the plan.');
+    return !isError;
   } catch {
-    showToast('Could not save draft.');
+    showToast('Could not save the plan.');
+    return false;
   }
 }
 
@@ -1088,7 +1096,7 @@ function renderPlanTab() {
   const briefHtml = run.briefSummary
     ? `
       <details class="brief-toggle">
-        <summary>Scout brief</summary>
+        <summary>${run.flow.some((e) => e.from === 'scout') ? 'Scout brief' : 'Background'}</summary>
         <div class="brief-body">${esc(run.briefSummary)}</div>
       </details>
     `
@@ -1265,8 +1273,9 @@ function renderPlanTab() {
   });
 
   document.getElementById('btn-approve-plan')?.addEventListener('click', async () => {
-    // Tell the Lead first; only mark the plan approved once the message is delivered,
-    // otherwise the tracker would show "executing" while the Lead is still waiting.
+    // 1. Save the edits, which also checks the plan can still be approved (it may have
+    //    been cancelled). 2. Tell the Lead. 3. Mark it approved only once the message is
+    //    delivered, or the tracker would show "executing" while the Lead still waits.
     const lines = run.waves.flatMap((w) =>
       w.tasks.map((t) =>
         t.enabled !== false
@@ -1282,6 +1291,7 @@ function renderPlanTab() {
     ]
       .filter(Boolean)
       .join('\n');
+    if (canCallTools && !(await persistDraft(false, note ?? ''))) return;
     const sent = await sendToCurrentChat(msg);
     if (!sent) return;
     showReviseInput = false;
@@ -1430,7 +1440,7 @@ function renderFlowTab() {
               : '';
 
             return `
-              <div class="feed-item ${isOpen ? 'is-open' : ''}" data-toggle-event="${esc(ev.id)}" data-step-seq="${ev.seq}">
+              <div class="feed-item ${isOpen ? 'is-open' : ''}" data-toggle-event="${esc(ev.id)}" data-step="${allEvents.indexOf(ev) + 1}">
                 <div class="feed-row" role="button" tabindex="0" aria-expanded="${isOpen}">
                   <div class="feed-left">
                     <span class="owner-dot" style="background:${km.stroke}"></span>
@@ -1528,13 +1538,13 @@ function renderFlowTab() {
       if ((e.target as HTMLElement).closest('.file-chip')) return;
       stopReplayPlayback();
       const evId = row.dataset.toggleEvent || null;
-      const seq = Number(row.dataset.stepSeq || 0);
+      const step = Number(row.dataset.step || 0); // position, not seq: old events are trimmed
       if (openEventId === evId) {
         openEventId = null;
         replayStep = null;
       } else {
         openEventId = evId;
-        if (seq > 0) replayStep = seq;
+        if (step > 0) replayStep = step;
       }
       renderFlowTab();
     });

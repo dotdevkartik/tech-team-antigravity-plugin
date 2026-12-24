@@ -4,7 +4,7 @@
   %USERPROFILE%\.gemini\config\plugins\tech-team.
 
 .DESCRIPTION
-  Copies the plugin files (not .git, node_modules, docs or scripts) into
+  Copies the plugin files (not .git, node_modules, tests, docs or scripts) into
   Antigravity's plugins folder. Re-run it after any change to update the
   installed copy; it mirrors this repo, so removed files are removed there too.
 
@@ -76,7 +76,7 @@ if (Test-Path -LiteralPath $target) {
 }
 
 # 3. Mirror the plugin files into the plugins folder
-$excludeDirs = @('.git', 'mcp\node_modules', 'docs', 'scripts') | ForEach-Object { Join-Path $repo $_ }
+$excludeDirs = @('.git', 'mcp\node_modules', 'mcp\test', 'docs', 'scripts') | ForEach-Object { Join-Path $repo $_ }
 robocopy $repo $target /MIR /XD @excludeDirs /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Copying files failed (robocopy exit code $LASTEXITCODE)" }
 Set-Content -LiteralPath (Join-Path $target $marker) -Value $repo -Encoding UTF8
