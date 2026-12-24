@@ -180,7 +180,7 @@ let lastFingerprint = '';
 let pollTimer: number | null = null;
 let syncInFlight = false;
 
-const app = new App({ name: 'Tech Team', version: '1.4.0' }, {});
+const app = new App({ name: 'Tech Team', version: '1.5.0' }, {});
 
 function esc(str: string | undefined | null): string {
   return String(str ?? '')
